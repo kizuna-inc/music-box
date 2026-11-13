@@ -1,7 +1,10 @@
 {
   "name": "music-box",
   "scripts": {
-    "dev": "bun run --hot src/index.ts"
+    "dev": "bun run --hot src/index.ts",
+    "build": "bun run build:linux-x64 && bun run build:linux-arm64",
+    "build:linux-x64": "bun build --compile --target=bun-linux-x64 src/index.ts --outfile ./dist/music-box-linux-x64",
+    "build:linux-arm64": "bun build --compile --target=bun-linux-arm64 src/index.ts --outfile ./dist/music-box-linux-arm64"
   },
   "dependencies": {
     "hono": "^4.13.16"
