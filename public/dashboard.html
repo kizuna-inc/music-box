@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Music Box API Dashboard</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link
+    href="https://fonts.googleapis.com/css2?family=Caveat:wght@600&family=Courier+Prime:wght@400;700&family=Inter:wght@400;500;600&family=Playfair+Display:ital,wght@0,600;0,700;1,600&display=swap"
+    rel="stylesheet">
+  <link rel="stylesheet" href="/dashboard.css">
+</head>
+
+<body>
+  <main class="notebook-sheet">
+    <div class="punch-holes" aria-hidden="true">
+      <span></span>
+      <span></span>
+      <span></span>
+    </div>
+
+    <div id="credentials-setup" class="paper-card credentials-setup" style="margin-bottom: 16px; display: none;">
+      <span class="washi-tape" aria-hidden="true"></span>
+      <strong>Spotify credentials</strong>
+      <span class="margin-note" style="margin-left: 8px;">Stored in the backend (env variables take precedence).</span>
+      <form class="row" id="credentials-form" onsubmit="event.preventDefault(); saveCredentials()">
+        <input id="client-id" aria-label="Spotify Client ID" placeholder="Client ID" autocomplete="off">
+        <input id="client-secret" aria-label="Spotify Client Secret" type="password" placeholder="Client Secret" autocomplete="off">
+        <button type="submit">Save Credentials</button>
+      </form>
+      <div id="credentials-status"></div>
+    </div>
+
+    <header class="sheet-header torn-bottom">
+      <div class="header-top">
+        <div>
+          <h1>Music Box Journal</h1>
+          <p class="subtitle">Stationery-grade Spotify catalog search &amp; track index ledger.</p>
+          <span class="margin-note">~ Sapphire ink edition &middot; live proxy notes ~</span>
+        </div>
+        <div class="ink-stamp">SAPPHIRE<br>CATALOG</div>
+      </div>
+    </header>
+
+    <section id="player-section" class="player-card tilt-left" style="margin-bottom: 2rem;">
+      <span class="washi-tape alt" aria-hidden="true"></span>
+      <div class="ledger-head">
+        <div>
+          <h2>Player Devices</h2>
+          <p class="card-copy" style="margin: 4px 0 0;">Authorize with your Spotify account to list connected players
+            (desktop app, web player, hardware).</p>
+        </div>
+        <div id="connect-stamp" class="ink-stamp">NOT CONNECTED</div>
+      </div>
+      <p id="connected-as" class="connected-as"></p>
+      <div class="row">
+        <button id="connect-btn" type="button">Connect to Spotify</button>
+        <button id="refresh-devices-btn" type="button">Refresh Devices</button>
+      </div>
+      <div class="row play-device-row">
+        <label for="play-device" class="play-device-label">Play on</label>
+        <select id="play-device" aria-label="Playback device">
+          <option value="">Active device (default)</option>
+        </select>
+      </div>
+      <ul id="devices" class="device-list" style="margin-top: 12px;">
+        <li class="device-item">Connect to list your devices...</li>
+      </ul>
+    </section>
+
+    <div class="card-grid">
+      <section id="search-section" class="paper-card tilt-left">
+        <span class="washi-tape" aria-hidden="true"></span>
+        <h2>Search Spotify</h2>
+        <p class="card-copy">Look up tracks, recording artists, or album pressings.</p>
+        <form class="row" onsubmit="event.preventDefault(); runSearch()">
+          <input id="search-q" aria-label="Search query" placeholder="Search track, artist, album..." value="radiohead">
+          <select id="search-type" aria-label="Search type">
+            <option value="track">Track</option>
+            <option value="artist">Artist</option>
+            <option value="album">Album</option>
+          </select>
+          <button type="submit">Search</button>
+        </form>
+      </section>
+
+      <section id="track-section" class="paper-card tilt-right">
+        <span class="washi-tape alt" aria-hidden="true"></span>
+        <h2>Get Track by ID</h2>
+        <p class="card-copy">Pull a single pressing slip by exact Spotify Track ID.</p>
+        <form class="row" onsubmit="event.preventDefault(); runTrack()">
+          <input id="track-id" aria-label="Spotify Track ID" placeholder="e.g. 4cOdK2wGLETKBW3PvgPWqT">
+          <button type="submit">Fetch Track</button>
+        </form>
+      </section>
+    </div>
+
+    <section id="playback-section" class="ledger-card">
+      <span class="washi-tape alt" aria-hidden="true"></span>
+      <div class="ledger-head">
+        <div>
+          <h2>Now Playing Ledger</h2>
+          <span class="margin-note" style="margin-left: 10px;">plays are kept in SQLite</span>
+        </div>
+        <button id="refresh-playback-btn" type="button">Refresh</button>
+      </div>
+      <h3 class="ledger-sub">Now playing per device</h3>
+      <ul id="now-playing" class="result-list">
+        <li class="result-item">Nothing playing yet...</li>
+      </ul>
+      <h3 class="ledger-sub">Play history</h3>
+      <ul id="play-history" class="result-list">
+        <li class="result-item">No plays recorded yet...</li>
+      </ul>
+    </section>
+
+    <section id="response-section" class="ledger-card">
+      <span class="washi-tape" aria-hidden="true"></span>
+      <div class="ledger-head">
+        <div>
+          <h2>Catalog Ledger</h2>
+          <span class="margin-note" style="margin-left: 10px;">click "Inspect Track" to pull ID</span>
+        </div>
+        <div id="status">Status: Ready</div>
+      </div>
+      <ul id="output" class="result-list">
+        <li class="result-item">Response items will appear here...</li>
+      </ul>
+    </section>
+
+    <footer class="sheet-footer">
+      <span>Pressed on Catppuccin Macchiato stock &middot; Sapphire ink</span>
+      <a href="/spotify/search?q=radiohead&amp;type=track"
+        onclick="handleReq(this.getAttribute('href')); return false;">Run sample Radiohead query &rarr;</a>
+    </footer>
+  </main>
+
+  <script src="/dashboard.js"></script>
+</body>
+
+</html>
