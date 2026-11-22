@@ -4,11 +4,40 @@ import { routeController } from './routes'
 import dashboardHtml from '../public/dashboard.html' with { type: 'text' }
 import dashboardCss from '../public/dashboard.css' with { type: 'text' }
 import dashboardJs from '../public/dashboard.js' with { type: 'text' }
+import requestSongHtml from '../public/request-song.html' with { type: 'text' }
 
 const app = new Hono()
 
+// JSON body parser middleware
+app.use('*', async (c, next) => {
+  const contentType = c.req.header('content-type')
+  if (contentType?.startsWith('application/json')) {
+    try {
+      const text = await c.req.text()
+      if (text) {
+        let parsed: unknown
+        try {
+          parsed = JSON.parse(text)
+        } catch {
+          return c.json({ error: 'Invalid JSON in request body' }, 400)
+        }
+        // Override json() method to return parsed object
+        Object.defineProperty(c.req, 'json', {
+          value: () => Promise.resolve(parsed),
+          writable: true,
+          configurable: true
+        })
+      }
+    } catch {
+      return c.json({ error: 'Failed to parse request body' }, 400)
+    }
+  }
+  await next()
+})
+
 app.get('/', (c) => c.html(String(dashboardHtml)))
 app.get('/dashboard', (c) => c.html(String(dashboardHtml)))
+app.get('/request-song', (c) => c.html(String(requestSongHtml)))
 app.get('/dashboard.css', (c) => c.body(dashboardCss, 200, { 'Content-Type': 'text/css' }))
 app.get('/dashboard.js', (c) => c.body(dashboardJs, 200, { 'Content-Type': 'text/javascript' }))
 

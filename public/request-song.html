@@ -1,0 +1,526 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Request a Song - Music Box</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link
+    href="https://fonts.googleapis.com/css2?family=Caveat:wght@600&family=Courier+Prime:wght@400;700&family=Inter:wght@400;500;600&family=Playfair+Display:ital,wght@0,600;0,700;1,600&display=swap"
+    rel="stylesheet">
+  <link rel="stylesheet" href="/dashboard.css">
+  <style>
+    .request-card { margin-bottom: 24px; }
+    .request-form .row { margin-bottom: 16px; }
+    .request-form label { display: block; margin-bottom: 6px; font-weight: 500; }
+    .request-form input, .request-form select, .request-form textarea {
+      width: 100%; padding: 10px 12px; border: 1px solid var(--border);
+      background: var(--surface); color: var(--text); font-family: inherit; font-size: 14px;
+      border-radius: 6px;
+    }
+    .request-form textarea { min-height: 80px; resize: vertical; }
+    .payment-section { background: var(--surface-elevated); border: 1px solid var(--border); border-radius: 8px; padding: 20px; margin-top: 16px; }
+    .payment-section h3 { margin-top: 0; margin-bottom: 12px; }
+    .price-display { font-size: 1.5rem; font-weight: 700; color: var(--green); margin: 12px 0; }
+    .payment-methods { display: flex; gap: 12px; flex-wrap: wrap; margin: 16px 0; }
+    .payment-method { flex: 1; min-width: 140px; padding: 12px; border: 2px solid var(--border); border-radius: 8px; cursor: pointer; transition: all 0.2s; text-align: center; }
+    .payment-method:hover, .payment-method.selected { border-color: var(--green); background: rgba(166, 218, 149, 0.1); }
+    .payment-method input { display: none; }
+    .payment-method-icon { font-size: 1.5rem; margin-bottom: 4px; }
+    .payment-method-name { font-weight: 500; }
+    .qr-container { text-align: center; margin: 20px 0; }
+    .qr-container img { max-width: 200px; border: 1px solid var(--border); border-radius: 8px; }
+    .qr-note { font-size: 0.85rem; color: var(--overlay1); margin-top: 8px; }
+    .submit-row { display: flex; gap: 12px; margin-top: 20px; }
+    .btn-primary { background: var(--green); color: var(--crust); border: none; }
+    .btn-primary:hover { background: #8fd9a3; }
+    .btn-primary:disabled { opacity: 0.6; cursor: not-allowed; }
+    .btn-secondary { background: var(--surface); color: var(--text); border: 1px solid var(--border); }
+    .status-message { padding: 12px; border-radius: 6px; margin-top: 16px; display: none; }
+    .status-message.success { background: rgba(166, 218, 149, 0.15); border: 1px solid var(--green); color: var(--green); display: block; }
+    .status-message.error { background: rgba(239, 118, 118, 0.15); border: 1px solid var(--red); color: var(--red); display: block; }
+    .status-message.loading { background: rgba(125, 196, 228, 0.15); border: 1px solid var(--sapphire); color: var(--sapphire); display: block; }
+    .step-indicator { display: flex; gap: 8px; margin-bottom: 24px; }
+    .step { flex: 1; text-align: center; padding: 12px; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; position: relative; }
+    .step.active { border-color: var(--sapphire); background: rgba(125, 196, 228, 0.1); }
+    .step.completed { border-color: var(--green); background: rgba(166, 218, 149, 0.1); }
+    .step-number { width: 28px; height: 28px; border-radius: 50%; background: var(--border); color: var(--overlay1); display: inline-flex; align-items: center; justify-content: center; font-weight: 700; margin-bottom: 8px; }
+    .step.active .step-number { background: var(--sapphire); color: var(--crust); }
+    .step.completed .step-number { background: var(--green); color: var(--crust); }
+    .step-label { font-size: 0.8rem; font-weight: 500; }
+  </style>
+</head>
+<body>
+  <main class="notebook-sheet">
+    <div class="punch-holes" aria-hidden="true">
+      <span></span><span></span><span></span>
+    </div>
+
+    <header class="sheet-header torn-bottom">
+      <div class="header-top">
+        <h1>Request a Song</h1>
+        <p class="subtitle">Search, select, and pay to add your track to the queue</p>
+      </div>
+    </header>
+
+    <div class="step-indicator">
+      <div class="step active" id="step-search">
+        <div class="step-number">1</div>
+        <div class="step-label">Search & Select</div>
+      </div>
+      <div class="step" id="step-payment">
+        <div class="step-number">2</div>
+        <div class="step-label">Payment</div>
+      </div>
+      <div class="step" id="step-confirm">
+        <div class="step-number">3</div>
+        <div class="step-label">Confirmed</div>
+      </div>
+    </div>
+
+    <section id="search-section" class="paper-card request-card">
+      <span class="washi-tape" aria-hidden="true"></span>
+      <div class="ledger-head">
+        <h2>Find Your Track</h2>
+      </div>
+      <div class="card-copy">
+        <div class="row">
+          <input type="text" id="search-q" placeholder="Track, artist, or album..." style="flex: 1;">
+          <select id="search-type" style="width: auto;">
+            <option value="track">Tracks</option>
+            <option value="artist">Artists</option>
+            <option value="album">Albums</option>
+          </select>
+          <button id="search-btn" type="button">Search</button>
+        </div>
+        <div id="search-status" class="status-message loading" style="display: none;"></div>
+        <ul id="search-results" class="result-list" style="margin-top: 16px;"></ul>
+      </div>
+    </section>
+
+    <section id="payment-section" class="paper-card request-card" style="display: none;">
+      <span class="washi-tape" aria-hidden="true"></span>
+      <div class="ledger-head">
+        <h2>Payment</h2>
+      </div>
+      <div class="card-copy">
+        <div id="selected-track" class="card-copy" style="margin-bottom: 20px; padding: 16px; background: var(--surface-elevated); border-radius: 8px; border: 1px solid var(--border);">
+          <div style="display: flex; gap: 12px; align-items: center;">
+            <img id="track-thumb" src="" alt="" style="width: 64px; height: 64px; border-radius: 4px; object-fit: cover; display: none;">
+            <div style="flex: 1;">
+              <div id="track-name" style="font-weight: 600; font-size: 1.1rem;"></div>
+              <div id="track-artist" style="color: var(--overlay1); font-size: 0.9rem;"></div>
+              <div id="track-album" style="color: var(--overlay1); font-size: 0.8rem;"></div>
+            </div>
+          </div>
+        </div>
+
+        <form class="request-form" id="request-form">
+          <div class="row">
+            <label for="requester-name">Your Name <span style="color: var(--red);">*</span></label>
+            <input type="text" id="requester-name" name="requester_name" placeholder="How should we announce you?" required>
+          </div>
+          <div class="row">
+            <label for="requester-message">Message (optional)</label>
+            <textarea id="requester-message" name="requester_message" placeholder="Dedication, shoutout, or special request..."></textarea>
+          </div>
+
+          <div class="payment-section">
+            <h3>Song Request Fee</h3>
+            <div class="price-display" id="price-display">฿20.00</div>
+            <p style="color: var(--overlay1); font-size: 0.9rem;">Price includes platform fee. Payment via PayNoi (PromptPay/QR).</p>
+
+            <div class="payment-methods">
+              <label class="payment-method selected" data-method="promptpay">
+                <input type="radio" name="payment_method" value="promptpay" checked>
+                <div class="payment-method-icon">🏦</div>
+                <div class="payment-method-name">PromptPay</div>
+              </label>
+              <label class="payment-method" data-method="qr">
+                <input type="radio" name="payment_method" value="qr">
+                <div class="payment-method-icon">📱</div>
+                <div class="payment-method-name">QR Code</div>
+              </label>
+            </div>
+
+            <div class="qr-container" id="qr-container" style="display: none;">
+              <img id="qr-image" src="" alt="Payment QR Code">
+              <p class="qr-note">Scan with your banking app to pay</p>
+            </div>
+
+            <div id="payment-status" class="status-message"></div>
+          </div>
+
+          <div class="submit-row">
+            <button type="button" id="back-btn" class="btn-secondary">Back</button>
+            <button type="submit" id="submit-btn" class="btn-primary" disabled>Pay & Request Song</button>
+          </div>
+        </form>
+      </div>
+    </section>
+
+    <section id="confirm-section" class="paper-card request-card" style="display: none;">
+      <span class="washi-tape alt" aria-hidden="true"></span>
+      <div class="ledger-head">
+        <h2>Request Submitted!</h2>
+      </div>
+      <div class="card-copy" style="text-align: center; padding: 20px;">
+        <div style="font-size: 4rem; margin-bottom: 16px;">🎵</div>
+        <h3 id="confirm-track-name" style="margin-bottom: 8px;"></h3>
+        <p id="confirm-details" style="color: var(--overlay1); margin-bottom: 24px;"></p>
+        <div id="confirm-message" style="background: var(--surface-elevated); padding: 16px; border-radius: 8px; border: 1px solid var(--border); margin-bottom: 24px;"></div>
+        <p style="color: var(--green); font-weight: 500;">Your song has been queued and will play shortly.</p>
+        <button type="button" id="new-request-btn" class="btn-primary" style="margin-top: 20px;">Request Another Song</button>
+      </div>
+    </section>
+
+    <footer class="sheet-footer">
+      <a href="/dashboard" style="color: var(--sapphire); text-decoration: underline;">← Back to Dashboard</a>
+    </footer>
+  </main>
+
+  <script src="/dashboard.js"></script>
+  <script>
+    // Request song page specific logic
+    const PRICE_BAHT = 20.00;
+    let selectedTrack = null;
+    let currentPaymentMethod = 'promptpay';
+    let paymentPollInterval = null;
+
+    // DOM elements
+    const searchSection = document.getElementById('search-section');
+    const paymentSection = document.getElementById('payment-section');
+    const confirmSection = document.getElementById('confirm-section');
+    const searchBtn = document.getElementById('search-btn');
+    const searchInput = document.getElementById('search-q');
+    const searchType = document.getElementById('search-type');
+    const searchResults = document.getElementById('search-results');
+    const searchStatus = document.getElementById('search-status');
+    const requestForm = document.getElementById('request-form');
+    const submitBtn = document.getElementById('submit-btn');
+    const backBtn = document.getElementById('back-btn');
+    const paymentMethods = document.querySelectorAll('.payment-method');
+    const qrContainer = document.getElementById('qr-container');
+    const qrImage = document.getElementById('qr-image');
+    const paymentStatus = document.getElementById('payment-status');
+    const newRequestBtn = document.getElementById('new-request-btn');
+
+    // Track display elements
+    const trackThumb = document.getElementById('track-thumb');
+    const trackName = document.getElementById('track-name');
+    const trackArtist = document.getElementById('track-artist');
+    const trackAlbum = document.getElementById('track-album');
+
+    // Confirm elements
+    const confirmTrackName = document.getElementById('confirm-track-name');
+    const confirmDetails = document.getElementById('confirm-details');
+    const confirmMessage = document.getElementById('confirm-message');
+
+    // Step indicators
+    const steps = {
+      search: document.getElementById('step-search'),
+      payment: document.getElementById('step-payment'),
+      confirm: document.getElementById('step-confirm')
+    };
+
+    // Initialize
+    searchBtn.onclick = doSearch;
+    searchInput.onkeypress = (e) => { if (e.key === 'Enter') doSearch(); };
+    backBtn.onclick = () => showSection('search');
+    newRequestBtn.onclick = () => resetFlow();
+
+    paymentMethods.forEach(pm => {
+      pm.onclick = () => selectPaymentMethod(pm.dataset.method);
+    });
+
+    requestForm.onsubmit = handleSubmit;
+
+    async function doSearch() {
+      const q = searchInput.value.trim();
+      const type = searchType.value;
+      if (!q) return showSearchStatus('Enter a search term', 'error');
+
+      showSearchStatus('Searching...', 'loading');
+      searchResults.innerHTML = '';
+
+      try {
+        const res = await fetch(`/spotify/search?q=${encodeURIComponent(q)}&type=${type}`);
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Search failed');
+
+        renderSearchResults(data, type);
+        showSearchStatus(`${data.tracks?.items?.length || data.artists?.items?.length || data.albums?.items?.length || 0} results found`, 'success');
+      } catch (err) {
+        showSearchStatus(err.message, 'error');
+      }
+    }
+
+    function renderSearchResults(data, type) {
+      const items = data.tracks?.items || data.artists?.items || data.albums?.items || [];
+      if (!items.length) {
+        searchResults.innerHTML = '<li class="result-item">No results found</li>';
+        return;
+      }
+
+      searchResults.innerHTML = items.map(item => {
+        const imgUrl = item.album?.images?.[1]?.url || item.album?.images?.[0]?.url || item.images?.[1]?.url || item.images?.[0]?.url;
+        const name = item.name || 'Unknown';
+        const artists = item.artists?.map(a => a.name).join(', ') || item.artists?.join(', ') || '';
+        const album = item.album?.name || '';
+
+        return `
+          <li class="result-item" data-track='${JSON.stringify(item).replace(/'/g, "'")}'>
+            ${imgUrl ? `<img class="result-thumb" src="${imgUrl}" alt="${name}">` : ''}
+            <div class="result-body">
+              <div class="result-head">
+                <div class="result-name">${name}</div>
+                <span class="badge">${type}</span>
+              </div>
+              <div class="result-meta">${artists}${album ? ' · ' + album : ''}</div>
+              <div class="result-sub">ID: ${item.id} · <button class="badge badge-play select-track-btn" data-track='${JSON.stringify(item).replace(/'/g, "'")}'>Select</button></div>
+            </div>
+          </li>
+        `;
+      }).join('');
+
+      // Attach select handlers
+      searchResults.querySelectorAll('.select-track-btn').forEach(btn => {
+        btn.onclick = (e) => {
+          e.stopPropagation();
+          const track = JSON.parse(btn.dataset.track);
+          selectTrack(track);
+        };
+      });
+
+      // Also allow clicking the whole row
+      searchResults.querySelectorAll('.result-item').forEach(li => {
+        li.onclick = () => {
+          const track = JSON.parse(li.dataset.track);
+          selectTrack(track);
+        };
+      });
+    }
+
+    function selectTrack(track) {
+      selectedTrack = track;
+      showSection('payment');
+      updateStep('payment');
+
+      // Update track display
+      const imgUrl = track.album?.images?.[1]?.url || track.album?.images?.[0]?.url || track.images?.[1]?.url || track.images?.[0]?.url;
+      if (imgUrl) { trackThumb.src = imgUrl; trackThumb.style.display = 'block'; }
+      else { trackThumb.style.display = 'none'; }
+      trackName.textContent = track.name || 'Unknown';
+      trackArtist.textContent = track.artists?.map(a => a.name).join(', ') || 'Unknown Artist';
+      trackAlbum.textContent = track.album?.name ? `Album: ${track.album.name}` : '';
+
+      // Enable submit
+      submitBtn.disabled = false;
+      validateForm();
+    }
+
+    function showSection(section) {
+      searchSection.style.display = section === 'search' ? 'block' : 'none';
+      paymentSection.style.display = section === 'payment' ? 'block' : 'none';
+      confirmSection.style.display = section === 'confirm' ? 'block' : 'none';
+    }
+
+    function updateStep(activeStep) {
+      Object.entries(steps).forEach(([key, el]) => {
+        el.classList.remove('active', 'completed');
+        if (key === activeStep) el.classList.add('active');
+        else if (['search', 'payment'].indexOf(key) < ['search', 'payment'].indexOf(activeStep)) el.classList.add('completed');
+      });
+    }
+
+    function showSearchStatus(msg, type) {
+      searchStatus.textContent = msg;
+      searchStatus.className = `status-message ${type}`;
+    }
+
+    function selectPaymentMethod(method) {
+      currentPaymentMethod = method;
+      paymentMethods.forEach(pm => {
+        pm.classList.toggle('selected', pm.dataset.method === method);
+        pm.querySelector('input').checked = pm.dataset.method === method;
+      });
+
+      if (method === 'qr') {
+        generateQRCode();
+        qrContainer.style.display = 'block';
+      } else {
+        qrContainer.style.display = 'none';
+      }
+      validateForm();
+    }
+
+    async function generateQRCode() {
+      try {
+        const res = await fetch(`/api/payment/qr?amount=${PRICE_BAHT}&reference=${Date.now()}`);
+        const data = await res.json();
+        if (res.ok && data.qr_code) {
+          qrImage.src = data.qr_code;
+        } else {
+          paymentStatus.textContent = data.error || 'Failed to generate QR code';
+          paymentStatus.className = 'status-message error';
+        }
+      } catch (err) {
+        paymentStatus.textContent = err.message;
+        paymentStatus.className = 'status-message error';
+      }
+    }
+
+    function validateForm() {
+      const name = document.getElementById('requester-name').value.trim();
+      submitBtn.disabled = !name || !selectedTrack;
+    }
+
+    document.getElementById('requester-name').oninput = validateForm;
+
+    async function handleSubmit(e) {
+      e.preventDefault();
+      if (!selectedTrack) return;
+
+      const name = document.getElementById('requester-name').value.trim();
+      const message = document.getElementById('requester-message').value.trim();
+      const paymentMethod = document.querySelector('input[name="payment_method"]:checked')?.value || 'promptpay';
+
+      submitBtn.disabled = true;
+      submitBtn.textContent = 'Processing...';
+      paymentStatus.textContent = 'Creating payment...';
+      paymentStatus.className = 'status-message loading';
+
+      try {
+        // Create payment
+        const paymentRes = await fetch('/api/payment/create', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            amount: PRICE_BAHT,
+            track_id: selectedTrack.id,
+            track_name: selectedTrack.name,
+            track_artist: selectedTrack.artists?.map(a => a.name).join(', ') || '',
+            requester_name: name,
+            requester_message: message,
+            payment_method: paymentMethod
+          })
+        });
+
+        const paymentData = await paymentRes.json();
+        if (!paymentRes.ok) throw new Error(paymentData.error || 'Payment creation failed');
+
+        // Show QR if needed and poll for payment
+        if (paymentMethod === 'qr' && paymentData.qr_code) {
+          qrImage.src = paymentData.qr_code;
+          qrContainer.style.display = 'block';
+        }
+
+        paymentStatus.textContent = 'Waiting for payment...';
+        paymentStatus.className = 'status-message loading';
+
+        const paid = await pollPayment(paymentData.payment_id);
+        if (!paid) {
+          paymentStatus.textContent = 'Payment timed out. Please try again.';
+          paymentStatus.className = 'status-message error';
+          submitBtn.disabled = false;
+          submitBtn.textContent = 'Pay & Request Song';
+          return;
+        }
+
+        // Payment successful - submit song request
+        paymentStatus.textContent = 'Payment confirmed! Adding to queue...';
+        paymentStatus.className = 'status-message success';
+
+        const requestRes = await fetch('/api/request-song', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            track_id: selectedTrack.id,
+            track_name: selectedTrack.name,
+            track_artist: selectedTrack.artists?.map(a => a.name).join(', ') || '',
+            track_album: selectedTrack.album?.name || '',
+            requester_name: name,
+            requester_message: message,
+            payment_id: paymentData.payment_id
+          })
+        });
+
+        const requestData = await requestRes.json();
+        if (!requestRes.ok) throw new Error(requestData.error || 'Failed to queue song');
+
+        showConfirmation(requestData);
+      } catch (err) {
+        paymentStatus.textContent = err.message;
+        paymentStatus.className = 'status-message error';
+        submitBtn.disabled = false;
+        submitBtn.textContent = 'Pay & Request Song';
+      }
+    }
+
+    function pollPayment(paymentId) {
+      return new Promise((resolve) => {
+        let attempts = 0;
+        const maxAttempts = 60; // 5 minutes at 5s intervals
+
+        paymentPollInterval = setInterval(async () => {
+          attempts++;
+          try {
+            const res = await fetch(`/api/payment/status/${paymentId}`);
+            const data = await res.json();
+            if (res.ok && data.paid) {
+              clearInterval(paymentPollInterval);
+              resolve(true);
+            } else if (attempts >= maxAttempts) {
+              clearInterval(paymentPollInterval);
+              resolve(false);
+            }
+          } catch {
+            if (attempts >= maxAttempts) {
+              clearInterval(paymentPollInterval);
+              resolve(false);
+            }
+          }
+        }, 5000);
+      });
+    }
+
+    function showConfirmation(data) {
+      clearInterval(paymentPollInterval);
+      showSection('confirm');
+      updateStep('confirm');
+
+      confirmTrackName.textContent = data.track_name || selectedTrack.name;
+      confirmDetails.textContent = `by ${data.track_artist || selectedTrack.artists?.map(a => a.name).join(', ')}`;
+      confirmMessage.innerHTML = `
+        <strong>Requester:</strong> ${data.requester_name}<br>
+        ${data.requester_message ? `<strong>Message:</strong> ${data.requester_message}<br>` : ''}
+        <strong>Payment ID:</strong> ${data.payment_id}<br>
+        <strong>Time:</strong> ${new Date().toLocaleString()}
+      `;
+    }
+
+    function resetFlow() {
+      selectedTrack = null;
+      searchInput.value = '';
+      searchResults.innerHTML = '';
+      showSearchStatus('', '');
+      document.getElementById('requester-name').value = '';
+      document.getElementById('requester-message').value = '';
+      paymentStatus.textContent = '';
+      paymentStatus.className = 'status-message';
+      qrContainer.style.display = 'none';
+      submitBtn.disabled = true;
+      submitBtn.textContent = 'Pay & Request Song';
+      currentPaymentMethod = 'promptpay';
+      paymentMethods.forEach(pm => {
+        pm.classList.toggle('selected', pm.dataset.method === 'promptpay');
+        pm.querySelector('input').checked = pm.dataset.method === 'promptpay';
+      });
+      clearInterval(paymentPollInterval);
+      showSection('search');
+      updateStep('search');
+    }
+  </script>
+</body>
+</html>

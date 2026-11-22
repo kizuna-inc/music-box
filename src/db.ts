@@ -3,9 +3,6 @@ import { mkdirSync, chmodSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { Database } from 'bun:sqlite'
 
-// Play log + per-device now-playing state, kept in SQLite.
-// Default ~/.music-box/music-box.sqlite; MUSIC_BOX_DB overrides the path (tests).
-// Opened lazily so the override can be set before first use.
 let db: Database | null = null
 let currentDbPath = ''
 
@@ -53,6 +50,25 @@ export function getDb(): Database {
         verifier TEXT NOT NULL,
         state TEXT NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS playlists (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS playlist_tracks (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        playlist_id TEXT NOT NULL,
+        uri TEXT NOT NULL,
+        name TEXT,
+        artists TEXT,
+        album TEXT,
+        duration_ms INTEGER,
+        position INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (playlist_id) REFERENCES playlists(id) ON DELETE CASCADE
+      );
+      CREATE INDEX IF NOT EXISTS idx_playlist_tracks_playlist_id ON playlist_tracks(playlist_id);
     `)
   }
   return db
@@ -150,4 +166,77 @@ export function loadPkceState(): { pkceVerifier: string; authState: string } {
     .query('SELECT verifier, state FROM pkce_state WHERE id = 1')
     .get() as { verifier: string; state: string } | null
   return { pkceVerifier: row?.verifier ?? '', authState: row?.state ?? '' }
+}
+
+export type PlaylistRow = {
+  id: string
+  name: string
+  created_at: string
+  updated_at: string
+}
+
+export type PlaylistTrackRow = {
+  uri: string
+  name: string
+  artists: string
+  album: string
+  duration_ms: number
+}
+
+export function getPlaylists(): PlaylistRow[] {
+  return getDb()
+    .query('SELECT id, name, created_at, updated_at FROM playlists ORDER BY updated_at DESC')
+    .all() as PlaylistRow[]
+}
+
+export function getPlaylist(id: string) {
+  const playlist = getDb().query('SELECT * FROM playlists WHERE id = ?').get(id) as { id: string; name: string; created_at: string; updated_at: string } | null
+  if (!playlist) return null
+  const tracks = getDb().query('SELECT * FROM playlist_tracks WHERE playlist_id = ? ORDER BY position, id').all(id) as PlaylistTrackRow[]
+  return { ...playlist, tracks }
+}
+
+export function createPlaylist(name: string) {
+  const id = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '') + '_' + Date.now().toString(36)
+  const now = new Date().toISOString()
+  getDb().query('INSERT INTO playlists (id, name, created_at, updated_at) VALUES (?, ?, ?, ?)').run(id, name.trim(), now, now)
+  return { id, name: name.trim(), tracks: [], created_at: now, updated_at: now }
+}
+
+export function updatePlaylistName(id: string, name: string) {
+  const now = new Date().toISOString()
+  getDb().query('UPDATE playlists SET name = ?, updated_at = ? WHERE id = ?').run(name.trim(), now, id)
+  return { ...getPlaylist(id), name: name.trim(), updated_at: now }
+}
+
+export function deletePlaylist(id: string) {
+  getDb().query('DELETE FROM playlists WHERE id = ?').run(id)
+}
+
+export function addTrackToPlaylist(id: string, track: { uri: string; name: string; artists: string; album: string; duration_ms: number }) {
+  const now = new Date().toISOString()
+  const pos = (getDb().query('SELECT COALESCE(MAX(position), -1) + 1 as pos FROM playlist_tracks WHERE playlist_id = ?').get(id) as { pos: number })?.pos || 0
+  getDb().query(
+    `INSERT INTO playlist_tracks (playlist_id, uri, name, artists, album, duration_ms, position, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(id, track.uri, track.name, track.artists, track.album, track.duration_ms, pos, now)
+  getDb().query('UPDATE playlists SET updated_at = ? WHERE id = ?').run(now, id)
+}
+
+export function removeTrackFromPlaylist(id: string, uri: string) {
+  getDb().query('DELETE FROM playlist_tracks WHERE playlist_id = ? AND uri = ?').run(id, uri)
+  const now = new Date().toISOString()
+  getDb().query('UPDATE playlists SET updated_at = ? WHERE id = ?').run(now, id)
+}
+
+export function reorderPlaylistTracks(id: string, fromIndex: number, toIndex: number) {
+  const tracks = getDb().query('SELECT id, uri FROM playlist_tracks WHERE playlist_id = ? ORDER BY position, id').all(id) as Array<{ id: number; uri: string }>
+  if (fromIndex < 0 || fromIndex >= tracks.length || toIndex < 0 || toIndex >= tracks.length) return null
+  const track = tracks.splice(fromIndex, 1)[0]
+  tracks.splice(toIndex, 0, track)
+  tracks.forEach((t, i) => {
+    getDb().query('UPDATE playlist_tracks SET position = ? WHERE id = ?').run(i, t.id)
+  })
+  const now = new Date().toISOString()
+  getDb().query('UPDATE playlists SET updated_at = ? WHERE id = ?').run(now, id)
+  return getPlaylist(id)
 }

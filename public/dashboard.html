@@ -1,6 +1,5 @@
 <!DOCTYPE html>
 <html lang="en">
-
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -11,8 +10,15 @@
     href="https://fonts.googleapis.com/css2?family=Caveat:wght@600&family=Courier+Prime:wght@400;700&family=Inter:wght@400;500;600&family=Playfair+Display:ital,wght@0,600;0,700;1,600&display=swap"
     rel="stylesheet">
   <link rel="stylesheet" href="/dashboard.css">
+  <!-- Spotify Web Playback SDK - callback must be defined before script loads -->
+  <script>
+    window.onSpotifyWebPlaybackSDKReady = () => {
+      console.log('Spotify Web Playback SDK ready to initialize');
+      if (window.initWebPlaybackSDK) window.initWebPlaybackSDK();
+    };
+  </script>
+  <script src="https://sdk.scdn.co/spotify-player.js"></script>
 </head>
-
 <body>
   <main class="notebook-sheet">
     <div class="punch-holes" aria-hidden="true">
@@ -37,41 +43,146 @@
       <div class="header-top">
         <div>
           <h1>Music Box Journal</h1>
-          <p class="subtitle">Stationery-grade Spotify catalog search &amp; track index ledger.</p>
+          <p class="subtitle">Stationery-grade Spotify catalog search & track index ledger.</p>
           <span class="margin-note">~ Sapphire ink edition &middot; live proxy notes ~</span>
         </div>
-        <div class="ink-stamp">SAPPHIRE<br>CATALOG</div>
+        <div style="display: flex; align-items: center; gap: 16px; flex-wrap: wrap;">
+          <a href="/request-song" class="ink-stamp" style="text-decoration: none; cursor: pointer;">REQUEST<br>SONG</a>
+          <div class="ink-stamp">SAPPHIRE<br>CATALOG</div>
+        </div>
       </div>
     </header>
 
-    <section id="player-section" class="player-card tilt-left" style="margin-bottom: 2rem;">
-      <span class="washi-tape alt" aria-hidden="true"></span>
-      <div class="ledger-head">
-        <div>
-          <h2>Player Devices</h2>
-          <p class="card-copy" style="margin: 4px 0 0;">Authorize with your Spotify account to list connected players
-            (desktop app, web player, hardware).</p>
+    <!-- Tab Navigation -->
+    <nav class="tab-nav" role="tablist" aria-label="Dashboard sections">
+      <button class="tab-btn active" role="tab" aria-selected="true" data-tab="player" aria-controls="tab-player">🎵 Player</button>
+      <button class="tab-btn" role="tab" aria-selected="false" data-tab="playlists" aria-controls="tab-playlists">📋 Playlists</button>
+      <button class="tab-btn" role="tab" aria-selected="false" data-tab="search" aria-controls="tab-search">🔍 Search</button>
+      <button class="tab-btn" role="tab" aria-selected="false" data-tab="history" aria-controls="tab-history">📜 History</button>
+      <button class="tab-btn" role="tab" aria-selected="false" data-tab="catalog" aria-controls="tab-catalog">📚 Catalog</button>
+    </nav>
+
+    <div class="tab-indicator"></div>
+
+    <!-- Tab Panels -->
+    <section id="tab-player" class="tab-panel active" role="tabpanel" aria-labelledby="tab-player">
+      <section id="player-section" class="player-card tilt-left" style="margin-bottom: 2rem;">
+        <span class="washi-tape alt" aria-hidden="true"></span>
+        <div class="ledger-head">
+          <div>
+            <h2>Player Devices</h2>
+            <p class="card-copy" style="margin: 4px 0 0;">Authorize with your Spotify account to list connected players
+              (desktop app, web player, hardware).</p>
+          </div>
+          <div id="connect-stamp" class="ink-stamp">NOT CONNECTED</div>
         </div>
-        <div id="connect-stamp" class="ink-stamp">NOT CONNECTED</div>
-      </div>
-      <p id="connected-as" class="connected-as"></p>
-      <div class="row">
-        <button id="connect-btn" type="button">Connect to Spotify</button>
-        <button id="refresh-devices-btn" type="button">Refresh Devices</button>
-      </div>
-      <div class="row play-device-row">
-        <label for="play-device" class="play-device-label">Play on</label>
-        <select id="play-device" aria-label="Playback device">
-          <option value="">Active device (default)</option>
-        </select>
-      </div>
-      <ul id="devices" class="device-list" style="margin-top: 12px;">
-        <li class="device-item">Connect to list your devices...</li>
-      </ul>
+        <p id="connected-as" class="connected-as"></p>
+        <div class="row">
+          <button id="connect-btn" type="button">Connect to Spotify</button>
+          <button id="refresh-devices-btn" type="button">Refresh Devices</button>
+        </div>
+        <div class="row play-device-row">
+          <label for="play-device" class="play-device-label">Play on</label>
+          <select id="play-device" aria-label="Playback device">
+            <option value="">Active device (default)</option>
+          </select>
+        </div>
+        <ul id="devices" class="device-list" style="margin-top: 12px;">
+          <li class="device-item">Connect to list your devices...</li>
+        </ul>
+      </section>
+
+      <section id="player-controller" class="paper-card tilt-right" style="margin-bottom: 2rem; display: none;">
+        <span class="washi-tape" aria-hidden="true"></span>
+        <div class="ledger-head">
+          <h2>Player Controller</h2>
+          <span id="controller-status" class="ink-stamp" style="font-size: 0.7rem;">NO PLAYBACK</span>
+        </div>
+        <div id="now-playing-info" class="card-copy" style="margin-bottom: 16px; min-height: 60px;">
+          <p style="color: var(--overlay1); text-align: center;">No active playback</p>
+        </div>
+        <div class="row" style="gap: 8px; justify-content: center; flex-wrap: wrap; margin-bottom: 12px;">
+          <button id="btn-previous" type="button" title="Previous" disabled>⏮</button>
+          <button id="btn-play-pause" type="button" title="Play/Pause" disabled style="width: 56px; height: 56px; border-radius: 50%; font-size: 1.5rem;">▶</button>
+          <button id="btn-next" type="button" title="Next" disabled>⏭</button>
+        </div>
+        <div class="row" style="gap: 8px; justify-content: center; flex-wrap: wrap; margin-bottom: 12px;">
+          <button id="btn-shuffle" type="button" title="Shuffle" disabled>🔀</button>
+          <button id="btn-repeat" type="button" title="Repeat" disabled>🔁</button>
+          <button id="btn-transfer" type="button" title="Transfer Playback" disabled>📱</button>
+        </div>
+      </section>
+
+      <section id="queue-section" class="paper-card tilt-left" style="margin-bottom: 2rem; display: none;">
+        <span class="washi-tape" aria-hidden="true"></span>
+        <div class="ledger-head">
+          <h2>Playback Queue</h2>
+          <button id="refresh-queue-btn" type="button">Refresh</button>
+        </div>
+        <ul id="queue-list" class="result-list" style="max-height: 300px; overflow-y: auto;"></ul>
+      </section>
     </section>
 
-    <div class="card-grid">
-      <section id="search-section" class="paper-card tilt-left">
+    <section id="tab-playlists" class="tab-panel" role="tabpanel" aria-labelledby="tab-playlists">
+      <section id="playlist-section" class="paper-card tilt-right" style="margin-bottom: 2rem;">
+        <span class="washi-tape alt" aria-hidden="true"></span>
+        <div class="ledger-head">
+          <h2>Playlists</h2>
+        </div>
+
+        <!-- Create new playlist form -->
+        <div id="create-playlist-form" class="card-copy" style="margin-bottom: 16px; padding: 16px; background: var(--surface-elevated); border-radius: 8px; border: 1px solid var(--border);">
+          <h3 style="margin-top: 0; margin-bottom: 12px;">Create New Playlist</h3>
+          <div class="row" style="gap: 8px; margin-bottom: 8px;">
+            <input type="text" id="new-playlist-name" placeholder="Playlist name" style="flex: 1; padding: 8px; border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: 4px;">
+            <button id="create-playlist-btn" type="button" class="btn-primary">Create Playlist</button>
+          </div>
+          <div id="create-playlist-status" class="status-message" style="display: none;"></div>
+        </div>
+
+        <!-- Import from Spotify -->
+        <div id="import-playlist-form" class="card-copy" style="margin-bottom: 16px; padding: 16px; background: var(--surface-elevated); border-radius: 8px; border: 1px solid var(--border);">
+          <h3 style="margin-top: 0; margin-bottom: 12px;">Import from Spotify</h3>
+          <div class="row" style="gap: 8px; margin-bottom: 8px;">
+            <input type="text" id="import-playlist-uri" placeholder="Spotify playlist URL or ID" style="flex: 1; padding: 8px; border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: 4px;">
+            <button id="import-playlist-btn" type="button" class="btn-primary">Import Playlist</button>
+          </div>
+          <div id="import-playlist-status" class="status-message" style="display: none;"></div>
+        </div>
+
+        <!-- Playlist selector -->
+        <div class="card-copy" style="margin-bottom: 16px;">
+          <label for="playlist-select" style="display: block; margin-bottom: 6px; font-weight: 500;">Select Playlist</label>
+          <select id="playlist-select" style="width: 100%; padding: 8px; border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: 4px;">
+            <option value="">-- Select a playlist --</option>
+          </select>
+        </div>
+
+        <!-- Current playlist actions -->
+        <div id="playlist-actions" class="card-copy" style="margin-bottom: 16px; display: none;">
+          <input type="text" id="playlist-name" placeholder="Playlist name" style="width: 100%; padding: 8px; margin-bottom: 8px; border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: 4px;">
+          <div class="row" style="gap: 8px;">
+            <button id="save-playlist-btn" type="button">Save Playlist</button>
+            <button id="play-playlist-btn" type="button" class="btn-primary">Play Playlist</button>
+            <button id="shuffle-playlist-btn" type="button">Shuffle Play</button>
+            <button id="delete-playlist-btn" type="button" style="background: var(--red); color: var(--on-red); border: none;">Delete Playlist</button>
+          </div>
+        </div>
+
+        <ul id="playlist-tracks" class="result-list" style="max-height: 400px; overflow-y: auto;"></ul>
+
+        <div id="add-track-form" style="margin-top: 12px; padding: 12px; background: var(--surface-elevated); border-radius: 4px; border: 1px solid var(--border); display: none;">
+          <strong>Add to Playlist:</strong>
+          <div class="row" style="margin-top: 8px; gap: 8px;">
+            <input type="text" id="add-track-uri" placeholder="Spotify URI (spotify:track:...)" style="flex: 1; padding: 8px; border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: 4px;">
+            <button id="add-to-playlist-btn" type="button">Add Track</button>
+          </div>
+        </div>
+      </section>
+    </section>
+
+    <section id="tab-search" class="tab-panel" role="tabpanel" aria-labelledby="tab-search">
+      <section id="search-section" class="paper-card tilt-left" style="margin-bottom: 2rem;">
         <span class="washi-tape" aria-hidden="true"></span>
         <h2>Search Spotify</h2>
         <p class="card-copy">Look up tracks, recording artists, or album pressings.</p>
@@ -86,7 +197,7 @@
         </form>
       </section>
 
-      <section id="track-section" class="paper-card tilt-right">
+      <section id="track-section" class="paper-card tilt-right" style="margin-bottom: 2rem;">
         <span class="washi-tape alt" aria-hidden="true"></span>
         <h2>Get Track by ID</h2>
         <p class="card-copy">Pull a single pressing slip by exact Spotify Track ID.</p>
@@ -95,49 +206,79 @@
           <button type="submit">Fetch Track</button>
         </form>
       </section>
-    </div>
 
-    <section id="playback-section" class="ledger-card">
-      <span class="washi-tape alt" aria-hidden="true"></span>
-      <div class="ledger-head">
-        <div>
-          <h2>Now Playing Ledger</h2>
-          <span class="margin-note" style="margin-left: 10px;">plays are kept in SQLite</span>
+      <section id="track-detail-section" class="paper-card" style="margin-bottom: 2rem; display: none;">
+        <span class="washi-tape" aria-hidden="true"></span>
+        <div class="ledger-head">
+          <h2>Track Detail</h2>
+          <button id="close-track-detail-btn" type="button" style="float: right;">×</button>
         </div>
-        <button id="refresh-playback-btn" type="button">Refresh</button>
-      </div>
-      <h3 class="ledger-sub">Now playing per device</h3>
-      <ul id="now-playing" class="result-list">
-        <li class="result-item">Nothing playing yet...</li>
-      </ul>
-      <h3 class="ledger-sub">Play history</h3>
-      <ul id="play-history" class="result-list">
-        <li class="result-item">No plays recorded yet...</li>
-      </ul>
+        <div id="track-detail-content" class="card-copy"></div>
+        <div class="row" style="margin-top: 16px; gap: 8px;">
+          <button id="add-to-queue-btn" type="button" class="btn-primary" style="flex: 1;">+ Add to Queue</button>
+          <button id="play-now-btn" type="button" style="flex: 1;">▶ Play Now</button>
+        </div>
+      </section>
+
+      <section id="search-results-section" class="ledger-card">
+        <span class="washi-tape" aria-hidden="true"></span>
+        <div class="ledger-head">
+          <div>
+            <h2>Search Results</h2>
+            <span class="margin-note" style="margin-left: 10px;">click a track to view details</span>
+          </div>
+          <div id="search-status">Status: Ready</div>
+        </div>
+        <ul id="search-output" class="result-list">
+          <li class="result-item">Search for tracks, artists, or albums...</li>
+        </ul>
+      </section>
     </section>
 
-    <section id="response-section" class="ledger-card">
-      <span class="washi-tape" aria-hidden="true"></span>
-      <div class="ledger-head">
-        <div>
-          <h2>Catalog Ledger</h2>
-          <span class="margin-note" style="margin-left: 10px;">click "Inspect Track" to pull ID</span>
+    <section id="tab-history" class="tab-panel" role="tabpanel" aria-labelledby="tab-history">
+      <section id="playback-section" class="ledger-card">
+        <span class="washi-tape alt" aria-hidden="true"></span>
+        <div class="ledger-head">
+          <div>
+            <h2>Now Playing Ledger</h2>
+            <span class="margin-note" style="margin-left: 10px;">plays are kept in SQLite</span>
+          </div>
+          <button id="refresh-playback-btn" type="button">Refresh</button>
         </div>
-        <div id="status">Status: Ready</div>
-      </div>
-      <ul id="output" class="result-list">
-        <li class="result-item">Response items will appear here...</li>
-      </ul>
+        <h3 class="ledger-sub">Now playing per device</h3>
+        <ul id="now-playing" class="result-list">
+          <li class="result-item">Nothing playing yet...</li>
+        </ul>
+        <h3 class="ledger-sub">Play history</h3>
+        <ul id="play-history" class="result-list">
+          <li class="result-item">No plays recorded yet...</li>
+        </ul>
+      </section>
+    </section>
+
+    <section id="tab-catalog" class="tab-panel" role="tabpanel" aria-labelledby="tab-catalog">
+      <section id="response-section" class="ledger-card">
+        <span class="washi-tape" aria-hidden="true"></span>
+        <div class="ledger-head">
+          <div>
+            <h2>Catalog Ledger</h2>
+            <span class="margin-note" style="margin-left: 10px;">click "Inspect Track" to pull ID</span>
+          </div>
+          <div id="status">Status: Ready</div>
+        </div>
+        <ul id="output" class="result-list">
+          <li class="result-item">Response items will appear here...</li>
+        </ul>
+      </section>
     </section>
 
     <footer class="sheet-footer">
       <span>Pressed on Catppuccin Macchiato stock &middot; Sapphire ink</span>
-      <a href="/spotify/search?q=radiohead&amp;type=track"
+      <a href="/spotify/search?q=radiohead&type=track"
         onclick="handleReq(this.getAttribute('href')); return false;">Run sample Radiohead query &rarr;</a>
     </footer>
   </main>
 
   <script src="/dashboard.js"></script>
 </body>
-
 </html>

@@ -97,6 +97,70 @@
         5% 99%, 0% 93%
       );
     }
+    /* Tab Navigation */
+    .tab-nav {
+      display: flex;
+      gap: 4px;
+      margin-bottom: 24px;
+      padding: 4px;
+      background: var(--base);
+      border: 1px solid var(--surface1);
+      border-radius: 10px;
+      overflow-x: auto;
+      position: relative;
+    }
+    .tab-btn {
+      flex: 1;
+      min-width: 120px;
+      padding: 10px 16px;
+      border: none;
+      background: transparent;
+      color: var(--subtext0);
+      font: 500 0.85rem/1.2 'Courier Prime', 'Courier New', monospace;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: color 150ms ease, background 150ms ease;
+      border-radius: 6px;
+    }
+    .tab-btn:hover {
+      color: var(--text);
+      background: var(--surface1);
+    }
+    .tab-btn.active {
+      color: var(--crust);
+      background: var(--sapphire);
+    }
+    .tab-indicator {
+      position: absolute;
+      bottom: 4px;
+      height: 3px;
+      background: var(--sapphire);
+      border-radius: 2px;
+      transition: transform 200ms cubic-bezier(0.4, 0, 0.2, 1), width 200ms cubic-bezier(0.4, 0, 0.2, 1);
+      pointer-events: none;
+      z-index: 0;
+    }
+    .tab-btn {
+      position: relative;
+      z-index: 1;
+    }
+    .tab-panel {
+      display: block;
+      visibility: hidden;
+      opacity: 0;
+      transform: translateY(4px);
+      transition: opacity 200ms ease, transform 200ms ease, visibility 0s 200ms;
+      position: absolute;
+      width: 100%;
+    }
+    .tab-panel.active {
+      visibility: visible;
+      opacity: 1;
+      transform: translateY(0);
+      position: relative;
+      transition: opacity 200ms ease, transform 200ms ease, visibility 0s;
+    }
+
     .header-top {
       display: flex;
       align-items: flex-start;

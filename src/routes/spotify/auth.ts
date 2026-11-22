@@ -28,7 +28,7 @@ auth.get('/url', async (c) => {
   url.searchParams.set('code_challenge_method', 'S256')
   url.searchParams.set('code_challenge', await sha256Base64Url(pkceVerifier))
   url.searchParams.set('state', authState)
-  url.searchParams.set('scope', 'user-read-private user-read-email user-read-playback-state user-modify-playback-state')
+  url.searchParams.set('scope', 'user-read-private user-read-email user-read-playback-state user-modify-playback-state streaming playlist-read-private playlist-read-collaborative')
 
   return c.redirect(url.toString(), 302)
 })

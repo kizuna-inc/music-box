@@ -134,7 +134,7 @@ function refreshUserToken(refreshToken: string): Promise<string> {
   return refreshInFlight
 }
 
-async function getUserToken(): Promise<string> {
+export async function getUserToken(): Promise<string> {
   const session = getSpotifySession()
   if (!session) throw new Error(NOT_CONNECTED)
   if (session.access_token && Date.now() < session.expires_at) return session.access_token
@@ -143,6 +143,7 @@ async function getUserToken(): Promise<string> {
   throw new Error(NOT_CONNECTED)
 }
 
+// Client-credentials fetch (search, tracks, etc.)
 export async function spotifyFetch(path: string, query?: Record<string, string>) {
   const tok = await getAccessToken()
   const url = new URL(`https://api.spotify.com/v1${path}`)
@@ -157,14 +158,22 @@ export async function spotifyFetch(path: string, query?: Record<string, string>)
   })
 }
 
+// User fetch (me, player, queue, etc.) - supports auto-refresh on 401
 export async function userSpotifyFetch(path: string, init: RequestInit = {}) {
   const tok = await getUserToken()
+  const method = init.method?.toUpperCase() || 'GET'
+  const hasBody = init.body !== undefined && init.body !== null
+  const headers: Record<string, string> = {
+    ...init.headers as Record<string, string>,
+    Authorization: `Bearer ${tok}`,
+  }
+  // For queue endpoint POST with empty body, Spotify requires Content-Length: 0
+  if (!init.body && (init.method === 'POST' || init.method === 'PUT') && path.includes('/queue')) {
+    headers['Content-Length'] = '0'
+  }
   const res = await fetch(`https://api.spotify.com/v1${path}`, {
     ...init,
-    headers: {
-      ...init.headers,
-      Authorization: `Bearer ${tok}`,
-    },
+    headers,
   })
   if (res.status === 401) {
     const session = getSpotifySession()
@@ -173,7 +182,7 @@ export async function userSpotifyFetch(path: string, init: RequestInit = {}) {
       return fetch(`https://api.spotify.com/v1${path}`, {
         ...init,
         headers: {
-          ...init.headers,
+          ...init.headers as Record<string, string>,
           Authorization: `Bearer ${freshTok}`,
         },
       })
@@ -183,14 +192,41 @@ export async function userSpotifyFetch(path: string, init: RequestInit = {}) {
   return res
 }
 
+
 // Pass through upstream Spotify JSON with its status code. Spotify returns
 // objects/arrays; a non-object body is surfaced as an error envelope instead.
 export async function proxyJson(c: Context, res: Response) {
-  const data = await res.json() as unknown
-  if (data && typeof data === 'object') {
-    return c.json(data, res.status as ContentfulStatusCode)
+  const text = await res.text()
+  console.log('Spotify response:', res.status, text)
+  if (!text) {
+    return c.json({ error: 'Empty response from Spotify' }, res.status as ContentfulStatusCode)
   }
-  return c.json({ error: `Unexpected Spotify response: ${String(data)}` }, 502)
+  try {
+    const data = JSON.parse(text)
+    if (data && typeof data === 'object') {
+      // Check for Spotify error response
+      if (data.error) {
+        const error = data.error
+        let message = error.message || 'Spotify API error'
+        if (error.reason === 'NO_ACTIVE_DEVICE') {
+          message = 'No active device found. Open Spotify on a device and try again.'
+        } else if (error.reason === 'PREMIUM_REQUIRED') {
+          message = 'Spotify Premium is required for this operation.'
+        } else if (error.reason === 'INVALID_URI') {
+          message = 'Invalid track URI.'
+        }
+        return c.json({ error: message }, res.status as ContentfulStatusCode)
+      }
+      return c.json(data, res.status as ContentfulStatusCode)
+    }
+    return c.json({ error: `Unexpected Spotify response: ${text}` }, 502)
+  } catch {
+    // Handle Spotify error tokens (non-JSON error responses)
+    if (text.match(/^[A-Za-z0-9_-]{20,}$/)) {
+      return c.json({ error: 'Spotify API error: insufficient permissions or invalid token. Try reconnecting to Spotify.' }, 403)
+    }
+    return c.json({ error: `Non-JSON response from Spotify: ${text}` }, 502)
+  }
 }
 
 // Map errors to HTTP status: 500 for missing server credentials, 401 when the
