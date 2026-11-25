@@ -15,7 +15,13 @@ player.get('/', async (c) => {
 // GET /spotify/player/currently-playing - Get currently playing track
 player.get('/currently-playing', async (c) => {
   try {
-    return await proxyJson(c, await userSpotifyFetch('/me/player/currently-playing'))
+    const res = await userSpotifyFetch('/me/player/currently-playing')
+    if (res.status === 204) return c.body(null, 204)
+    const data = await res.json().catch(() => null)
+    if (res.ok && data && typeof data === 'object') {
+      data.image = data.item?.album?.images?.[0]?.url ?? null
+    }
+    return c.json(data, res.status as any)
   } catch (err) {
     return c.json({ error: err instanceof Error ? err.message : 'Unknown error' }, errorStatus(err))
   }

@@ -1,4 +1,6 @@
 import { Hono } from 'hono'
+import { getTransaction } from '../db'
+import { startTrackPlayback } from './spotify/play'
 
 const requestSong = new Hono()
 
@@ -25,9 +27,17 @@ requestSong.post('/', async (c) => {
     return c.json({ error: 'Missing required fields' }, 400)
   }
 
-  // Verify payment exists and is paid
-  // In production, check with payment store or database
-  // For now, we'll trust the payment_id if it looks valid
+  // Verify payment exists in SQLite and is confirmed (not pending or held)
+  const tx = getTransaction(payment_id)
+  if (!tx) {
+    return c.json({ error: 'Payment transaction not found' }, 404)
+  }
+  if (tx.status === 'held') {
+    return c.json({ error: 'Transaction is currently on hold' }, 409)
+  }
+  if (tx.status !== 'paid' && tx.status !== 'completed') {
+    return c.json({ error: 'Payment has not been confirmed' }, 400)
+  }
 
   const requestId = `req_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`
 
@@ -99,24 +109,14 @@ requestSong.post('/:id/play', async (c) => {
     return c.json({ error: 'Already played or playing' }, 400)
   }
 
-  try {
-    // Trigger actual Spotify playback
-    // This would call the internal /spotify/play/:trackId endpoint
-    const playRes = await fetch(`http://127.0.0.1:3000/spotify/play/${request.track_id}`, {
-      method: 'POST'
-    })
-
-    if (!playRes.ok) {
-      const err = await playRes.json()
-      throw new Error(err.error || 'Playback failed')
-    }
-
-    request.status = 'playing'
-    return c.json({ success: true, message: 'Playback started' })
-  } catch (err) {
+  const playback = await startTrackPlayback(request.track_id)
+  if (!playback.ok) {
     request.status = 'failed'
-    return c.json({ error: err instanceof Error ? err.message : 'Playback failed' }, 500)
+    return c.json({ error: playback.error }, playback.status)
   }
+
+  request.status = 'playing'
+  return c.json({ success: true, message: 'Playback started', playback })
 })
 
 export default requestSong

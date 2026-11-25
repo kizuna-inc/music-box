@@ -1,13 +1,17 @@
-import { Hono, type Context } from 'hono'
+import { Hono } from 'hono'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import { userSpotifyFetch, errorStatus } from './client'
-import { recordPlay, getPlayLog, getPlaybackState } from '../../db'
+import { recordPlay, syncPlaybackState, getPlayLog, getPlaybackState } from '../../db'
 
 const play = new Hono()
 
 type SpotifyDevice = { id?: string; is_active?: boolean; is_restricted?: boolean; name?: string }
 
-async function spotifyFailure(c: Context, res: Response) {
+export type StartPlaybackResult =
+  | { ok: true; track_id: string; device_id: string; device_name: string | null; played_at: string }
+  | { ok: false; status: ContentfulStatusCode; error: string }
+
+async function resolveSpotifyError(res: Response): Promise<{ status: ContentfulStatusCode; error: string }> {
   let detail = res.statusText
   try {
     const data = (await res.json()) as { error?: { message?: string } }
@@ -17,27 +21,35 @@ async function spotifyFailure(c: Context, res: Response) {
     detail = 'Permissions missing — click Connect to Spotify again to authorize playback.'
   }
   const status = res.status >= 400 && res.status < 600 ? (res.status as ContentfulStatusCode) : 502
-  return c.json({ error: detail }, status)
+  return { status, error: detail }
 }
 
-// POST /spotify/play/:trackId?device_id=...&device_name=...
 // Starts the track on the given player device (or picks the active / first
 // unrestricted device when omitted so idle Spotify apps wake up), then logs to SQLite.
-play.post('/:trackId', async (c) => {
-  const trackId = c.req.param('trackId')
-  let deviceId = c.req.query('device_id') || ''
-  let deviceName = c.req.query('device_name') || null
+export async function startTrackPlayback(
+  trackId: string,
+  opts?: { deviceId?: string; deviceName?: string | null },
+): Promise<StartPlaybackResult> {
+  let deviceId = opts?.deviceId || ''
+  let deviceName = opts?.deviceName ?? null
 
   let res: Response
   try {
     if (!deviceId) {
       const devicesRes = await userSpotifyFetch('/me/player/devices')
-      if (!devicesRes.ok) return spotifyFailure(c, devicesRes)
+      if (!devicesRes.ok) {
+        const failure = await resolveSpotifyError(devicesRes)
+        return { ok: false, ...failure }
+      }
       const data = (await devicesRes.json()) as { devices?: SpotifyDevice[] }
       const list = data.devices || []
       const picked = list.find((d) => d.is_active && d.id) ?? list.find((d) => !d.is_restricted && d.id)
       if (!picked?.id) {
-        return c.json({ error: 'No Spotify player device found. Open Spotify on a device and click Refresh Devices.' }, 404)
+        return {
+          ok: false,
+          status: 404,
+          error: 'No Spotify player device found. Open Spotify on a device and click Refresh Devices.',
+        }
       }
       deviceId = picked.id
       deviceName = picked.name ?? null
@@ -49,10 +61,13 @@ play.post('/:trackId', async (c) => {
       body: JSON.stringify({ uris: [`spotify:track:${trackId}`] }),
     })
   } catch (err) {
-    return c.json({ error: err instanceof Error ? err.message : 'Unknown error' }, errorStatus(err))
+    return { ok: false, status: errorStatus(err), error: err instanceof Error ? err.message : 'Unknown error' }
   }
 
-  if (!res.ok) return spotifyFailure(c, res)
+  if (!res.ok) {
+    const failure = await resolveSpotifyError(res)
+    return { ok: false, ...failure }
+  }
 
   // Spotify returns 204 with no body — fetch the track just for the ledger labels.
   let trackName: string | null = null
@@ -68,12 +83,47 @@ play.post('/:trackId', async (c) => {
 
   recordPlay(trackId, trackName, artists, deviceId, deviceName)
 
-  return c.json({ ok: true, track_id: trackId, device_id: deviceId, device_name: deviceName, played_at: new Date().toISOString() })
+  return {
+    ok: true,
+    track_id: trackId,
+    device_id: deviceId,
+    device_name: deviceName,
+    played_at: new Date().toISOString(),
+  }
+}
+
+// POST /spotify/play/:trackId?device_id=...&device_name=...
+play.post('/:trackId', async (c) => {
+  const trackId = c.req.param('trackId')
+  const deviceId = c.req.query('device_id') || ''
+  const deviceName = c.req.query('device_name') || null
+  const result = await startTrackPlayback(trackId, { deviceId, deviceName })
+  if (!result.ok) {
+    return c.json({ error: result.error }, result.status)
+  }
+  return c.json(result)
 })
 
 // The ledger: per-device now-playing (most recently updated first) plus the
-// full play history.
-play.get('/ledger', (c) => {
+// full play history. Syncs active Spotify playback into SQLite when connected.
+play.get('/ledger', async (c) => {
+  try {
+    const res = await userSpotifyFetch('/me/player')
+    if (res.ok && res.status !== 204) {
+      const data = (await res.json()) as {
+        device?: { id?: string }
+        item?: { id?: string; name?: string; artists?: Array<{ name?: string }> }
+      }
+      const trackId = data.item?.id
+      const deviceId = data.device?.id ?? ''
+      if (trackId) {
+        const artists = data.item?.artists?.map((a) => a.name).filter(Boolean).join(', ') || null
+        syncPlaybackState(trackId, data.item?.name ?? null, artists, deviceId)
+      }
+    }
+  } catch {
+    // Ignore when no user session or Spotify is unreachable; return stored ledger.
+  }
   return c.json({
     now_playing: getPlaybackState(),
     history: getPlayLog(),

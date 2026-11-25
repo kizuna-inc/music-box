@@ -69,6 +69,29 @@ export function getDb(): Database {
         FOREIGN KEY (playlist_id) REFERENCES playlists(id) ON DELETE CASCADE
       );
       CREATE INDEX IF NOT EXISTS idx_playlist_tracks_playlist_id ON playlist_tracks(playlist_id);
+      CREATE TABLE IF NOT EXISTS transactions (
+        id TEXT PRIMARY KEY,
+        reference TEXT NOT NULL,
+        amount REAL NOT NULL,
+        track_id TEXT NOT NULL,
+        track_name TEXT NOT NULL,
+        track_artist TEXT NOT NULL DEFAULT '',
+        requester_name TEXT NOT NULL,
+        requester_message TEXT NOT NULL DEFAULT '',
+        payment_method TEXT NOT NULL,
+        qr_code TEXT,
+        status TEXT NOT NULL DEFAULT 'pending',
+        hold_reason TEXT,
+        previous_status TEXT,
+        external_transaction_id TEXT,
+        created_at TEXT NOT NULL,
+        paid_at TEXT,
+        held_at TEXT,
+        completed_at TEXT,
+        updated_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_transactions_status ON transactions(status);
+      CREATE INDEX IF NOT EXISTS idx_transactions_created_at ON transactions(created_at DESC);
     `)
   }
   return db
@@ -104,6 +127,27 @@ export function recordPlay(
          track_name = excluded.track_name,
          artists = excluded.artists,
          updated_at = excluded.updated_at`,
+    )
+    .run(deviceId, trackId, trackName, artists, now)
+}
+
+export function syncPlaybackState(
+  trackId: string,
+  trackName: string | null,
+  artists: string | null,
+  deviceId: string,
+) {
+  const now = new Date().toISOString()
+  getDb()
+    .query(
+      `INSERT INTO playback_state (device_id, track_id, track_name, artists, updated_at)
+       VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(device_id) DO UPDATE SET
+         track_id = excluded.track_id,
+         track_name = excluded.track_name,
+         artists = excluded.artists,
+         updated_at = excluded.updated_at
+       WHERE playback_state.track_id != excluded.track_id`,
     )
     .run(deviceId, trackId, trackName, artists, now)
 }
@@ -239,4 +283,273 @@ export function reorderPlaylistTracks(id: string, fromIndex: number, toIndex: nu
   const now = new Date().toISOString()
   getDb().query('UPDATE playlists SET updated_at = ? WHERE id = ?').run(now, id)
   return getPlaylist(id)
+}
+
+export const TRANSACTION_STATUSES = ['pending', 'paid', 'held', 'completed', 'cancelled', 'refunded'] as const
+export type TransactionStatus = (typeof TRANSACTION_STATUSES)[number]
+
+export function isTransactionStatus(value: string): value is TransactionStatus {
+  return (TRANSACTION_STATUSES as readonly string[]).includes(value)
+}
+
+export type TransactionRow = {
+  id: string
+  reference: string
+  amount: number
+  track_id: string
+  track_name: string
+  track_artist: string
+  requester_name: string
+  requester_message: string
+  payment_method: string
+  qr_code: string | null
+  status: TransactionStatus
+  hold_reason: string | null
+  previous_status: TransactionStatus | null
+  external_transaction_id: string | null
+  created_at: string
+  paid_at: string | null
+  held_at: string | null
+  completed_at: string | null
+  updated_at: string
+}
+
+export type CreateTransactionInput = {
+  id: string
+  reference: string
+  amount: number
+  track_id: string
+  track_name: string
+  track_artist?: string
+  requester_name: string
+  requester_message?: string
+  payment_method: string
+  qr_code?: string | null
+}
+
+export type TransactionSummary = {
+  total_count: number
+  total_revenue: number
+  held_amount: number
+  pending_amount: number
+  counts: Record<TransactionStatus, number>
+}
+
+export type TransactionActionResult =
+  | { ok: true; transaction: TransactionRow }
+  | { ok: false; status: 400 | 404; error: string }
+
+export function createTransaction(input: CreateTransactionInput): TransactionRow {
+  const now = new Date().toISOString()
+  getDb()
+    .query(
+      `INSERT INTO transactions (
+        id, reference, amount, track_id, track_name, track_artist,
+        requester_name, requester_message, payment_method, qr_code,
+        status, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`,
+    )
+    .run(
+      input.id,
+      input.reference,
+      input.amount,
+      input.track_id,
+      input.track_name,
+      input.track_artist ?? '',
+      input.requester_name,
+      input.requester_message ?? '',
+      input.payment_method,
+      input.qr_code ?? null,
+      now,
+      now,
+    )
+  return getTransaction(input.id)!
+}
+
+export function getTransaction(id: string): TransactionRow | null {
+  return (getDb().query('SELECT * FROM transactions WHERE id = ?').get(id) as TransactionRow | null) ?? null
+}
+
+export function getTransactions(opts?: { status?: TransactionStatus; limit?: number }): TransactionRow[] {
+  const rawLimit = opts?.limit
+  const limit =
+    typeof rawLimit === 'number' && Number.isFinite(rawLimit)
+      ? Math.min(Math.max(Math.trunc(rawLimit), 1), 500)
+      : 100
+  if (opts?.status) {
+    return getDb()
+      .query('SELECT * FROM transactions WHERE status = ? ORDER BY created_at DESC, rowid DESC LIMIT ?')
+      .all(opts.status, limit) as TransactionRow[]
+  }
+  return getDb()
+    .query('SELECT * FROM transactions ORDER BY created_at DESC, rowid DESC LIMIT ?')
+    .all(limit) as TransactionRow[]
+}
+
+export function getTransactionSummary(): TransactionSummary {
+  const counts: Record<TransactionStatus, number> = {
+    pending: 0,
+    paid: 0,
+    held: 0,
+    completed: 0,
+    cancelled: 0,
+    refunded: 0,
+  }
+  const db = getDb()
+  const grouped = db
+    .query('SELECT status, COUNT(*) AS count FROM transactions GROUP BY status')
+    .all() as Array<{ status: string; count: number }>
+  let totalCount = 0
+  for (const row of grouped) {
+    if (isTransactionStatus(row.status)) {
+      counts[row.status] = row.count
+    }
+    totalCount += row.count
+  }
+  const totals = db
+    .query(
+      `SELECT
+        COALESCE(SUM(CASE WHEN status IN ('paid', 'completed') THEN amount ELSE 0 END), 0) AS total_revenue,
+        COALESCE(SUM(CASE WHEN status = 'held' THEN amount ELSE 0 END), 0) AS held_amount,
+        COALESCE(SUM(CASE WHEN status = 'pending' THEN amount ELSE 0 END), 0) AS pending_amount
+      FROM transactions`,
+    )
+    .get() as { total_revenue: number; held_amount: number; pending_amount: number } | null
+  return {
+    total_count: totalCount,
+    total_revenue: totals?.total_revenue ?? 0,
+    held_amount: totals?.held_amount ?? 0,
+    pending_amount: totals?.pending_amount ?? 0,
+    counts,
+  }
+}
+
+export function findTransactionByReferenceOrTrack(reference: string): TransactionRow | null {
+  if (!reference) return null
+  const db = getDb()
+  const exact = db
+    .query('SELECT * FROM transactions WHERE reference = ? ORDER BY created_at DESC, rowid DESC LIMIT 1')
+    .get(reference) as TransactionRow | null
+  if (exact) return exact
+  const candidates = db
+    .query("SELECT * FROM transactions WHERE status IN ('pending', 'held') ORDER BY created_at DESC, rowid DESC")
+    .all() as TransactionRow[]
+  return candidates.find((row) => Boolean(row.track_id) && reference.includes(row.track_id)) ?? null
+}
+
+export function holdTransaction(id: string, reason?: string): TransactionActionResult {
+  const tx = getTransaction(id)
+  if (!tx) return { ok: false, status: 404, error: 'Transaction not found' }
+  if (tx.status === 'held') return { ok: false, status: 400, error: 'Transaction is already on hold' }
+  if (tx.status !== 'pending' && tx.status !== 'paid') {
+    return { ok: false, status: 400, error: 'Cannot hold a completed, cancelled, or refunded transaction' }
+  }
+  const now = new Date().toISOString()
+  getDb()
+    .query(
+      `UPDATE transactions
+       SET previous_status = ?, status = 'held', hold_reason = ?, held_at = ?, updated_at = ?
+       WHERE id = ?`,
+    )
+    .run(tx.status, reason?.trim() || null, now, now, id)
+  return { ok: true, transaction: getTransaction(id)! }
+}
+
+export function releaseTransaction(id: string): TransactionActionResult {
+  const tx = getTransaction(id)
+  if (!tx) return { ok: false, status: 404, error: 'Transaction not found' }
+  if (tx.status !== 'held') return { ok: false, status: 400, error: 'Only held transactions can be released' }
+  const nextStatus: TransactionStatus = tx.previous_status === 'paid' || tx.paid_at ? 'paid' : 'pending'
+  const now = new Date().toISOString()
+  getDb()
+    .query(
+      `UPDATE transactions
+       SET status = ?, hold_reason = NULL, previous_status = NULL, held_at = NULL, updated_at = ?
+       WHERE id = ?`,
+    )
+    .run(nextStatus, now, id)
+  return { ok: true, transaction: getTransaction(id)! }
+}
+
+export function approveTransaction(id: string, externalTransactionId?: string): TransactionActionResult {
+  const tx = getTransaction(id)
+  if (!tx) return { ok: false, status: 404, error: 'Transaction not found' }
+  if (tx.status === 'paid') return { ok: false, status: 400, error: 'Transaction is already paid' }
+  if (tx.status !== 'pending' && tx.status !== 'held') {
+    return { ok: false, status: 400, error: 'Cannot approve a finalized transaction' }
+  }
+  const now = new Date().toISOString()
+  getDb()
+    .query(
+      `UPDATE transactions
+       SET status = 'paid', paid_at = ?, hold_reason = NULL, previous_status = NULL, held_at = NULL,
+           external_transaction_id = ?, updated_at = ?
+       WHERE id = ?`,
+    )
+    .run(tx.paid_at ?? now, externalTransactionId ?? tx.external_transaction_id, now, id)
+  return { ok: true, transaction: getTransaction(id)! }
+}
+
+export function recordWebhookPayment(id: string, externalTransactionId?: string): TransactionActionResult {
+  const tx = getTransaction(id)
+  if (!tx) return { ok: false, status: 404, error: 'Transaction not found' }
+  if (tx.status === 'pending') return approveTransaction(id, externalTransactionId)
+  if (tx.status === 'held') {
+    const now = new Date().toISOString()
+    getDb()
+      .query(
+        `UPDATE transactions
+         SET previous_status = 'paid', paid_at = ?, external_transaction_id = ?, updated_at = ?
+         WHERE id = ?`,
+      )
+      .run(tx.paid_at ?? now, externalTransactionId ?? tx.external_transaction_id, now, id)
+    return { ok: true, transaction: getTransaction(id)! }
+  }
+  if (tx.status === 'paid' || tx.status === 'completed') {
+    return { ok: true, transaction: tx }
+  }
+  return { ok: false, status: 400, error: 'Cannot record payment for a cancelled or refunded transaction' }
+}
+
+export function completeTransaction(id: string): TransactionActionResult {
+  const tx = getTransaction(id)
+  if (!tx) return { ok: false, status: 404, error: 'Transaction not found' }
+  if (tx.status === 'held') {
+    return { ok: false, status: 400, error: 'Transaction is on hold; release or approve it first' }
+  }
+  if (tx.status === 'pending') return { ok: false, status: 400, error: 'Transaction must be paid before completing' }
+  if (tx.status === 'completed') return { ok: false, status: 400, error: 'Transaction is already completed' }
+  if (tx.status !== 'paid') {
+    return { ok: false, status: 400, error: 'Cannot complete a cancelled or refunded transaction' }
+  }
+  const now = new Date().toISOString()
+  getDb()
+    .query(
+      `UPDATE transactions
+       SET status = 'completed', completed_at = ?, updated_at = ?
+       WHERE id = ?`,
+    )
+    .run(now, now, id)
+  return { ok: true, transaction: getTransaction(id)! }
+}
+
+export function cancelTransaction(id: string, opts?: { reason?: string; refund?: boolean }): TransactionActionResult {
+  const tx = getTransaction(id)
+  if (!tx) return { ok: false, status: 404, error: 'Transaction not found' }
+  if (tx.status === 'cancelled' || tx.status === 'refunded') {
+    return { ok: false, status: 400, error: 'Transaction is already cancelled or refunded' }
+  }
+  if (tx.status === 'completed' && !opts?.refund) {
+    return { ok: false, status: 400, error: 'Completed transactions can only be refunded' }
+  }
+  const targetStatus: TransactionStatus = opts?.refund || tx.paid_at ? 'refunded' : 'cancelled'
+  const now = new Date().toISOString()
+  getDb()
+    .query(
+      `UPDATE transactions
+       SET status = ?, previous_status = NULL, hold_reason = ?, updated_at = ?
+       WHERE id = ?`,
+    )
+    .run(targetStatus, opts?.reason?.trim() || tx.hold_reason, now, id)
+  return { ok: true, transaction: getTransaction(id)! }
 }

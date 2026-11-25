@@ -419,9 +419,9 @@
         paymentStatus.textContent = 'Waiting for payment...';
         paymentStatus.className = 'status-message loading';
 
-        const paid = await pollPayment(paymentData.payment_id);
-        if (!paid) {
-          paymentStatus.textContent = 'Payment timed out. Please try again.';
+        const result = await pollPayment(paymentData.payment_id);
+        if (!result.ok) {
+          paymentStatus.textContent = result.message || 'Payment timed out. Please try again.';
           paymentStatus.className = 'status-message error';
           submitBtn.disabled = false;
           submitBtn.textContent = 'Pay & Request Song';
@@ -470,15 +470,29 @@
             const data = await res.json();
             if (res.ok && data.paid) {
               clearInterval(paymentPollInterval);
-              resolve(true);
-            } else if (attempts >= maxAttempts) {
+              resolve({ ok: true });
+            } else if (res.ok && (data.status === 'cancelled' || data.status === 'refunded')) {
               clearInterval(paymentPollInterval);
-              resolve(false);
+              resolve({ ok: false, message: 'Payment was ' + data.status + '.' });
+            } else {
+              if (res.ok && data.status === 'held') {
+                paymentStatus.textContent = data.hold_reason
+                  ? 'Transaction on hold: ' + data.hold_reason
+                  : 'Transaction on hold — waiting for host approval...';
+                paymentStatus.className = 'status-message loading';
+              } else if (res.ok && data.status === 'pending') {
+                paymentStatus.textContent = 'Waiting for payment...';
+                paymentStatus.className = 'status-message loading';
+              }
+              if (attempts >= maxAttempts) {
+                clearInterval(paymentPollInterval);
+                resolve({ ok: false, message: 'Payment timed out. Please try again.' });
+              }
             }
           } catch {
             if (attempts >= maxAttempts) {
               clearInterval(paymentPollInterval);
-              resolve(false);
+              resolve({ ok: false, message: 'Payment timed out. Please try again.' });
             }
           }
         }, 5000);

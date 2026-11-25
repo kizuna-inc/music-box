@@ -1,43 +1,34 @@
 import { Hono } from 'hono'
 import { generate } from 'promptparse'
+import {
+  approveTransaction,
+  createTransaction,
+  findTransactionByReferenceOrTrack,
+  getTransaction,
+  recordWebhookPayment,
+} from '../db'
 
 const payment = new Hono()
 
-// PromptPay configuration
-const PROMPTPAY_MERCHANT_ID = process.env.PROMPTPAY_MERCHANT_ID
-const PROMPTPAY_MERCHANT_ID_TYPE = process.env.PROMPTPAY_MERCHANT_ID_TYPE || 'NATID'
-const PROMPTPAY_MERCHANT_NAME = process.env.PROMPTPAY_MERCHANT_NAME || 'Music Box'
-const PAYNOI_API_KEY = process.env.PAYNOI_API_KEY
-const PAYNOI_RECORD_KEY = process.env.PAYNOI_RECORD_KEY
-
-if (!PROMPTPAY_MERCHANT_ID) {
-  console.warn('PROMPTPAY_MERCHANT_ID not set - payment endpoints will return 500')
+function getMerchantId(): string | undefined {
+  return process.env.PROMPTPAY_MERCHANT_ID || undefined
 }
 
-// In-memory payment store (use SQLite in production)
-const payments = new Map<string, {
-  id: string
-  amount: number
-  track_id: string
-  track_name: string
-  track_artist: string
-  requester_name: string
-  requester_message: string
-  payment_method: string
-  qr_code?: string
-  paid: boolean
-  created_at: number
-  paid_at?: number
-}>()
+function getMerchantIdType(): string {
+  return process.env.PROMPTPAY_MERCHANT_ID_TYPE || 'NATID'
+}
+
+function getPaynoiApiKey(): string | undefined {
+  return process.env.PAYNOI_API_KEY || undefined
+}
 
 // Generate PromptPay QR payload using promptparse
-function generatePromptPayPayload(amount: number, reference: string): string {
-  const payload = generate.anyId({
-    type: PROMPTPAY_MERCHANT_ID_TYPE as 'NATID' | 'MSISDN' | 'EWALLETID' | 'BANKACC',
-    target: PROMPTPAY_MERCHANT_ID!,
-    amount: amount
+function generatePromptPayPayload(merchantId: string, amount: number): string {
+  return generate.anyId({
+    type: getMerchantIdType() as 'NATID' | 'MSISDN' | 'EWALLETID' | 'BANKACC',
+    target: merchantId,
+    amount,
   })
-  return payload
 }
 
 // Generate QR code image URL from PromptPay payload
@@ -47,70 +38,71 @@ function generateQRCodeImageUrl(payload: string): string {
 
 // POST /api/payment/create - Create a new payment
 payment.post('/create', async (c) => {
-  if (!PROMPTPAY_MERCHANT_ID) {
+  const merchantId = getMerchantId()
+  if (!merchantId) {
     return c.json({ error: 'Payment gateway not configured' }, 500)
   }
 
-  const body = await c.req.json()
-  const { amount, track_id, track_name, track_artist, requester_name, requester_message, payment_method } = body
+  const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>
+  const parsedAmount = Number(body.amount)
+  const trackId = typeof body.track_id === 'string' ? body.track_id.trim() : ''
+  const trackName = typeof body.track_name === 'string' ? body.track_name.trim() : ''
+  const trackArtist = typeof body.track_artist === 'string' ? body.track_artist.trim() : ''
+  const requesterName = typeof body.requester_name === 'string' ? body.requester_name.trim() : ''
+  const requesterMessage = typeof body.requester_message === 'string' ? body.requester_message.trim() : ''
+  const paymentMethod = typeof body.payment_method === 'string' && body.payment_method.trim()
+    ? body.payment_method.trim()
+    : 'promptpay'
 
-  if (!amount || !track_id || !track_name || !requester_name) {
+  if (!Number.isFinite(parsedAmount) || parsedAmount <= 0 || !trackId || !trackName || !requesterName) {
     return c.json({ error: 'Missing required fields' }, 400)
   }
 
   const paymentId = 'pay_' + Date.now() + '_' + Math.random().toString(36).slice(2, 9)
-  const reference = 'song_' + track_id + '_' + Date.now()
+  const reference = 'song_' + trackId + '_' + Date.now()
 
-  let qr_code: string | undefined
-  if (payment_method === 'qr') {
-    const payload = generatePromptPayPayload(amount, reference)
-    qr_code = generateQRCodeImageUrl(payload)
+  let qrCode: string | undefined
+  if (paymentMethod === 'qr') {
+    const payload = generatePromptPayPayload(merchantId, parsedAmount)
+    qrCode = generateQRCodeImageUrl(payload)
   }
 
-  const paymentRecord = {
+  const tx = createTransaction({
     id: paymentId,
-    amount,
-    track_id,
-    track_name,
-    track_artist,
-    requester_name,
-    requester_message: requester_message || '',
-    payment_method,
-    qr_code,
-    paid: false,
-    created_at: Date.now()
-  }
-
-  payments.set(paymentId, paymentRecord)
-
-  // Clean up old payments (older than 1 hour)
-  const oneHourAgo = Date.now() - 3600000
-  for (const [key, p] of payments.entries()) {
-    if (p.created_at < oneHourAgo) payments.delete(key)
-  }
+    reference,
+    amount: parsedAmount,
+    track_id: trackId,
+    track_name: trackName,
+    track_artist: trackArtist,
+    requester_name: requesterName,
+    requester_message: requesterMessage,
+    payment_method: paymentMethod,
+    qr_code: qrCode ?? null,
+  })
 
   return c.json({
     payment_id: paymentId,
-    qr_code,
-    amount,
-    reference
+    qr_code: qrCode,
+    amount: parsedAmount,
+    reference,
+    status: tx.status,
+    transaction: tx,
   })
 })
 
 // GET /api/payment/qr - Generate QR code for amount
 payment.get('/qr', async (c) => {
-  if (!PROMPTPAY_MERCHANT_ID) {
+  const merchantId = getMerchantId()
+  if (!merchantId) {
     return c.json({ error: 'Payment gateway not configured' }, 500)
   }
 
   const amount = parseFloat(c.req.query('amount') || '0')
-  const reference = c.req.query('reference') || 'ref_' + Date.now()
-
-  if (amount <= 0) {
+  if (!Number.isFinite(amount) || amount <= 0) {
     return c.json({ error: 'Invalid amount' }, 400)
   }
 
-  const payload = generatePromptPayPayload(amount, reference)
+  const payload = generatePromptPayPayload(merchantId, amount)
   const qr_code = generateQRCodeImageUrl(payload)
   return c.json({ qr_code, payload })
 })
@@ -118,65 +110,67 @@ payment.get('/qr', async (c) => {
 // GET /api/payment/status/:id - Check payment status
 payment.get('/status/:id', async (c) => {
   const paymentId = c.req.param('id')
-  const payment = payments.get(paymentId)
+  let tx = getTransaction(paymentId)
 
-  if (!payment) {
+  if (!tx) {
     return c.json({ error: 'Payment not found' }, 404)
   }
 
-  // In production, verify with PayNoi API using record_key
-  // For now, simulate payment completion for testing
-  if (!payment.paid && payment.payment_method === 'promptpay') {
-    // Simulate payment after 30 seconds for testing
-    if (Date.now() - payment.created_at > 30000) {
-      payment.paid = true
-      payment.paid_at = Date.now()
+  // Simulated payment completion for pending PromptPay test flows; held/cancelled/refunded stay untouched.
+  if (
+    tx.status === 'pending' &&
+    tx.payment_method === 'promptpay' &&
+    Date.now() - Date.parse(tx.created_at) > 30000
+  ) {
+    const approved = approveTransaction(tx.id)
+    if (approved.ok) {
+      tx = approved.transaction
     }
   }
 
-  // If PayNoi credentials are available, could poll actual API:
-  // if (PAYNOI_API_KEY && PAYNOI_RECORD_KEY) {
-  //   const res = await fetch('https://paynoi.com/api_line?api_key=' + PAYNOI_API_KEY + '&record_key=' + PAYNOI_RECORD_KEY + '&limit=50')
-  //   // ... check for transaction matching payment.reference
-  // }
-
   return c.json({
-    payment_id: payment.id,
-    paid: payment.paid,
-    amount: payment.amount,
-    paid_at: payment.paid_at
+    payment_id: tx.id,
+    paid: tx.status === 'paid' || tx.status === 'completed',
+    status: tx.status,
+    amount: tx.amount,
+    paid_at: tx.paid_at,
+    held_at: tx.held_at,
+    hold_reason: tx.hold_reason,
   })
 })
 
 // POST /api/payment/webhook - PayNoi webhook endpoint
 payment.post('/webhook', async (c) => {
-  if (!PAYNOI_API_KEY) {
+  if (!getPaynoiApiKey()) {
     return c.json({ error: 'Payment gateway not configured' }, 500)
   }
 
-  // Verify webhook signature if PayNoi provides one
-  // const signature = c.req.header('x-paynoi-signature')
-  // if (!verifySignature(signature, await c.req.text())) {
-  //   return c.json({ error: 'Invalid signature' }, 401)
-  // }
+  const body = (await c.req.json().catch(() => ({}))) as {
+    reference?: unknown
+    status?: unknown
+    transaction_id?: unknown
+  }
 
-  const body = await c.req.json()
+  const reference = typeof body.reference === 'string' ? body.reference : ''
+  const status = typeof body.status === 'string' ? body.status : ''
+  const externalId = typeof body.transaction_id === 'string' ? body.transaction_id : undefined
 
-  // Handle PayNoi webhook payload
-  // Adapt to actual PayNoi webhook format
-  const { reference, status, transaction_id } = body
-
-  if (status === 'success' || status === 'paid') {
-    for (const [key, p] of payments.entries()) {
-      if (p.track_id && reference?.includes(p.track_id)) {
-        p.paid = true
-        p.paid_at = Date.now()
-        break
+  let matchedTx = null
+  if ((status === 'success' || status === 'paid') && reference) {
+    const found = findTransactionByReferenceOrTrack(reference)
+    if (found) {
+      const updated = recordWebhookPayment(found.id, externalId)
+      if (updated.ok) {
+        matchedTx = updated.transaction
       }
     }
   }
 
-  return c.json({ success: true })
+  return c.json({
+    success: true,
+    matched: Boolean(matchedTx),
+    transaction_id: matchedTx?.id ?? null,
+  })
 })
 
 export default payment

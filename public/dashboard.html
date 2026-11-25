@@ -59,6 +59,7 @@
       <button class="tab-btn" role="tab" aria-selected="false" data-tab="playlists" aria-controls="tab-playlists">📋 Playlists</button>
       <button class="tab-btn" role="tab" aria-selected="false" data-tab="search" aria-controls="tab-search">🔍 Search</button>
       <button class="tab-btn" role="tab" aria-selected="false" data-tab="history" aria-controls="tab-history">📜 History</button>
+      <button class="tab-btn" role="tab" aria-selected="false" data-tab="transactions" aria-controls="tab-transactions">💳 Transactions</button>
       <button class="tab-btn" role="tab" aria-selected="false" data-tab="catalog" aria-controls="tab-catalog">📚 Catalog</button>
     </nav>
 
@@ -252,6 +253,57 @@
         <h3 class="ledger-sub">Play history</h3>
         <ul id="play-history" class="result-list">
           <li class="result-item">No plays recorded yet...</li>
+        </ul>
+      </section>
+    </section>
+
+    <section id="tab-transactions" class="tab-panel" role="tabpanel" aria-labelledby="tab-transactions">
+      <div id="tx-summary" class="tx-summary-grid">
+        <div class="paper-card tx-stat-card tx-stat-revenue">
+          <div class="tx-stat-label">Revenue</div>
+          <div id="tx-stat-revenue" class="tx-stat-value">฿0.00</div>
+          <div id="tx-stat-revenue-sub" class="tx-stat-sub">0 paid</div>
+        </div>
+        <div class="paper-card tx-stat-card tx-stat-held">
+          <div class="tx-stat-label">On Hold</div>
+          <div id="tx-stat-held" class="tx-stat-value">฿0.00</div>
+          <div id="tx-stat-held-sub" class="tx-stat-sub">0 held</div>
+        </div>
+        <div class="paper-card tx-stat-card tx-stat-pending">
+          <div class="tx-stat-label">Pending</div>
+          <div id="tx-stat-pending" class="tx-stat-value">฿0.00</div>
+          <div id="tx-stat-pending-sub" class="tx-stat-sub">0 pending</div>
+        </div>
+        <div class="paper-card tx-stat-card tx-stat-completed">
+          <div class="tx-stat-label">Completed</div>
+          <div id="tx-stat-completed" class="tx-stat-value">0</div>
+          <div id="tx-stat-completed-sub" class="tx-stat-sub">0 total requests</div>
+        </div>
+      </div>
+
+      <section id="transactions-section" class="ledger-card">
+        <span class="washi-tape" aria-hidden="true"></span>
+        <div class="ledger-head">
+          <div>
+            <h2>Transaction Ledger</h2>
+            <span class="margin-note" style="margin-left: 10px;">hold, approve, or play song requests</span>
+          </div>
+          <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+            <div id="transactions-status">Status: Ready</div>
+            <button id="refresh-transactions-btn" type="button">Refresh</button>
+          </div>
+        </div>
+        <div id="tx-filters" class="tx-filters" role="group" aria-label="Filter transactions by status">
+          <button type="button" class="tx-filter-btn active" data-status="all">All</button>
+          <button type="button" class="tx-filter-btn" data-status="pending">Pending</button>
+          <button type="button" class="tx-filter-btn" data-status="paid">Paid</button>
+          <button type="button" class="tx-filter-btn" data-status="held">Held</button>
+          <button type="button" class="tx-filter-btn" data-status="completed">Completed</button>
+          <button type="button" class="tx-filter-btn" data-status="cancelled">Cancelled</button>
+          <button type="button" class="tx-filter-btn" data-status="refunded">Refunded</button>
+        </div>
+        <ul id="transactions-list" class="result-list">
+          <li class="result-item">Loading transactions...</li>
         </ul>
       </section>
     </section>

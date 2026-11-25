@@ -4,8 +4,19 @@ import { getDb } from '../../db'
 
 const queue = new Hono()
 
-// GET /spotify/queue - Get current queue
+let lastQueueFetch = 0
+const QUEUE_RATE_LIMIT_MS = 5_000
+
+// GET /spotify/queue - Get current queue (rate-limited to 1 req / 5s)
 queue.get('/', async (c) => {
+  const now = Date.now()
+  const elapsed = now - lastQueueFetch
+  if (elapsed < QUEUE_RATE_LIMIT_MS) {
+    const retryAfter = Math.ceil((QUEUE_RATE_LIMIT_MS - elapsed) / 1000)
+    c.header('Retry-After', String(retryAfter))
+    return c.json({ error: `Rate limit exceeded. Try again in ${retryAfter}s` }, 429)
+  }
+  lastQueueFetch = now
   try {
     return await proxyJson(c, await userSpotifyFetch('/me/player/queue'))
   } catch (err) {
@@ -13,8 +24,7 @@ queue.get('/', async (c) => {
   }
 })
 
-// POST /spotify/queue - Add item to queue
-queue.post('/', async (c) => {
+async function enqueueTrack(c: any) {
   try {
     const { uri, device_id } = await c.req.json()
     if (!uri) {
@@ -29,7 +39,13 @@ queue.post('/', async (c) => {
   } catch (err) {
     return c.json({ error: err instanceof Error ? err.message : 'Unknown error' }, errorStatus(err))
   }
-})
+}
+
+// POST /spotify/queue - Add item to queue
+queue.post('/', enqueueTrack)
+
+// POST /spotify/queue/next - Add item to top of queue (plays next after current track)
+queue.post('/next', enqueueTrack)
 
 // SQLite-backed playlist functions
 function generatePlaylistId(name: string): string {
@@ -309,7 +325,6 @@ queue.post('/playlists/:id/play', async (c) => {
         queued++
       } else {
         failed.push(tracks[i].uri)
-        console.warn('Failed to queue track:', tracks[i].uri, queueRes.status)
       }
       // Small delay to avoid rate limiting
       const { promise, resolve } = Promise.withResolvers<void>()

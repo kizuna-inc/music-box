@@ -840,10 +840,14 @@ async function loadPlaybackState() {
   if (!playerController) return;
   try {
     const res = await fetch('/spotify/player');
+    if (res.status === 204) {
+      updateControllerUI(null);
+      return;
+    }
     const data = await res.json();
     if (res.ok) {
       updateControllerUI(data);
-    } else if (res.status === 204 || (data.error && data.error.includes('No active device'))) {
+    } else if (data.error && data.error.includes('No active device')) {
       updateControllerUI(null);
     }
   } catch (err) {
@@ -958,27 +962,41 @@ let currentPlaylistId = null;
 async function loadQueue() {
   if (!queueList) return;
   try {
-    const res = await fetch('/spotify/queue');
-    const data = await res.json();
-    if (res.ok && data.queue) {
+    let playlistId = currentPlaylistId;
+    if (!playlistId) {
+      const listRes = await fetch('/spotify/queue/playlists');
+      const listData = await listRes.json();
+      if (listRes.ok && listData.playlists?.length) {
+        playlistId = listData.playlists[0].id;
+      }
+    }
+    if (!playlistId) {
       queueSection.style.display = 'block';
-      queueList.innerHTML = data.queue.map((track, index) => `
+      queueList.innerHTML = '<li class="result-item" style="text-align: center; color: var(--overlay1);">No playlist selected</li>';
+      return;
+    }
+    const res = await fetch('/spotify/queue/playlists/' + encodeURIComponent(playlistId));
+    const data = await res.json();
+    if (res.ok && data.playlist?.tracks) {
+      queueSection.style.display = 'block';
+      queueList.innerHTML = data.playlist.tracks.length
+        ? data.playlist.tracks.map((track, index) => `
         <li class="result-item">
-          ${track.album?.images?.[1]?.url ? `<img class="result-thumb" src="${track.album.images[1].url}" alt="">` : ''}
           <div class="result-body">
             <div class="result-head">
-              <div class="result-name">${track.name}</div>
+              <div class="result-name">${track.name || track.uri}</div>
               <span class="badge">#${index + 1}</span>
             </div>
-            <div class="result-meta">${track.artists?.map(a => a.name).join(', ') || ''} · ${track.album?.name || ''}</div>
+            <div class="result-meta">${track.artists || ''}${track.album ? ' · ' + track.album : ''}${track.duration_ms ? ' · ' + fmtMs(track.duration_ms) : ''}</div>
           </div>
         </li>
       `).join('')
+        : '<li class="result-item" style="text-align: center; color: var(--overlay1);">Playlist is empty</li>';
     } else {
       queueSection.style.display = 'none';
     }
   } catch (err) {
-    console.error('Failed to load queue:', err)
+    console.error('Failed to load playlist queue:', err)
   }
 }
 
@@ -1021,6 +1039,7 @@ async function loadPlaylist(id) {
           </div>
         </li>
       `).join('')
+      loadQueue();
     } else {
       playlistActions.style.display = 'none';
       if (addTrackForm) addTrackForm.style.display = 'none';
@@ -1507,6 +1526,9 @@ function switchTab(tabName) {
     tabIndicator.style.width = activeBtn.offsetWidth + 'px';
     tabIndicator.style.transform = 'translateX(' + activeBtn.offsetLeft + 'px)';
   }
+  if (tabName === 'transactions' && typeof loadTransactions === 'function') {
+    loadTransactions();
+  }
 }
 
 tabButtons.forEach(btn => {
@@ -1522,4 +1544,295 @@ if (tabIndicator) {
     tabIndicator.style.width = activeBtn.offsetWidth + 'px';
     tabIndicator.style.transform = 'translateX(' + activeBtn.offsetLeft + 'px)';
   }
+}
+
+// --- Transactions Ledger & Hold/Release Controls ---
+const transactionsList = document.getElementById('transactions-list');
+const transactionsStatus = document.getElementById('transactions-status');
+const refreshTransactionsBtn = document.getElementById('refresh-transactions-btn');
+const txFilterButtons = document.querySelectorAll('.tx-filter-btn');
+const txStatRevenue = document.getElementById('tx-stat-revenue');
+const txStatRevenueSub = document.getElementById('tx-stat-revenue-sub');
+const txStatHeld = document.getElementById('tx-stat-held');
+const txStatHeldSub = document.getElementById('tx-stat-held-sub');
+const txStatPending = document.getElementById('tx-stat-pending');
+const txStatPendingSub = document.getElementById('tx-stat-pending-sub');
+const txStatCompleted = document.getElementById('tx-stat-completed');
+const txStatCompletedSub = document.getElementById('tx-stat-completed-sub');
+
+let currentTxFilter = 'all';
+
+function fmtBaht(amount) {
+  return '฿' + Number(amount || 0).toFixed(2);
+}
+
+function setTransactionsStatus(text, stateClass) {
+  if (!transactionsStatus) return;
+  transactionsStatus.textContent = text;
+  transactionsStatus.className = stateClass || '';
+}
+
+function renderTransactionSummary(summary) {
+  if (!summary) return;
+  const counts = summary.counts || {};
+  const paidOrCompleted = (counts.paid || 0) + (counts.completed || 0);
+  if (txStatRevenue) txStatRevenue.textContent = fmtBaht(summary.total_revenue);
+  if (txStatRevenueSub) txStatRevenueSub.textContent = paidOrCompleted + ' paid';
+  if (txStatHeld) txStatHeld.textContent = fmtBaht(summary.held_amount);
+  if (txStatHeldSub) txStatHeldSub.textContent = (counts.held || 0) + ' held';
+  if (txStatPending) txStatPending.textContent = fmtBaht(summary.pending_amount);
+  if (txStatPendingSub) txStatPendingSub.textContent = (counts.pending || 0) + ' pending';
+  if (txStatCompleted) txStatCompleted.textContent = String(counts.completed || 0);
+  if (txStatCompletedSub) txStatCompletedSub.textContent = (summary.total_count || 0) + ' total requests';
+
+  const labelMap = {
+    all: 'All (' + (summary.total_count || 0) + ')',
+    pending: 'Pending (' + (counts.pending || 0) + ')',
+    paid: 'Paid (' + (counts.paid || 0) + ')',
+    held: 'Held (' + (counts.held || 0) + ')',
+    completed: 'Completed (' + (counts.completed || 0) + ')',
+    cancelled: 'Cancelled (' + (counts.cancelled || 0) + ')',
+    refunded: 'Refunded (' + (counts.refunded || 0) + ')',
+  };
+  txFilterButtons.forEach((btn) => {
+    const key = btn.dataset.status;
+    if (key && labelMap[key]) {
+      btn.textContent = labelMap[key];
+    }
+  });
+}
+
+function buildTxButton(label, cls, action, tx) {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'tx-btn ' + cls;
+  btn.textContent = label;
+  btn.onclick = () => handleTransactionAction(tx, action, btn);
+  return btn;
+}
+
+function renderTransactions(transactions) {
+  if (!transactionsList) return;
+  transactionsList.replaceChildren();
+  if (!transactions || !transactions.length) {
+    const li = document.createElement('li');
+    li.className = 'result-item';
+    li.textContent = currentTxFilter === 'all'
+      ? 'No transactions recorded yet.'
+      : 'No ' + currentTxFilter + ' transactions.';
+    transactionsList.appendChild(li);
+    return;
+  }
+
+  transactions.forEach((tx) => {
+    const li = document.createElement('li');
+    li.className = 'result-item';
+
+    const body = document.createElement('div');
+    body.className = 'result-body';
+
+    const head = document.createElement('div');
+    head.className = 'result-head';
+
+    const left = document.createElement('div');
+    const title = document.createElement('span');
+    title.className = 'result-name';
+    title.textContent = tx.track_name || tx.track_id;
+    left.appendChild(title);
+
+    const statusBadge = document.createElement('span');
+    statusBadge.className = 'badge badge-' + tx.status;
+    statusBadge.textContent = tx.status;
+    left.appendChild(statusBadge);
+
+    if (tx.status === 'held' && tx.previous_status) {
+      const prevBadge = document.createElement('span');
+      prevBadge.className = 'badge';
+      prevBadge.textContent = 'was ' + tx.previous_status;
+      left.appendChild(prevBadge);
+    }
+
+    head.appendChild(left);
+
+    const amountEl = document.createElement('span');
+    amountEl.className = 'tx-amount';
+    amountEl.textContent = fmtBaht(tx.amount);
+    head.appendChild(amountEl);
+
+    body.appendChild(head);
+
+    const meta = document.createElement('div');
+    meta.className = 'result-meta';
+    const metaParts = [
+      tx.track_artist || null,
+      'Requested by ' + tx.requester_name,
+      tx.requester_message ? '"' + tx.requester_message + '"' : null,
+    ].filter(Boolean);
+    meta.textContent = metaParts.join(' · ');
+    body.appendChild(meta);
+
+    const sub = document.createElement('div');
+    sub.className = 'result-sub';
+    const subParts = [
+      tx.payment_method ? tx.payment_method.toUpperCase() : null,
+      tx.id,
+      tx.reference ? 'Ref: ' + tx.reference : null,
+      tx.created_at ? 'Created ' + fmtTime(tx.created_at) : null,
+      tx.paid_at ? 'Paid ' + fmtTime(tx.paid_at) : null,
+      tx.held_at ? 'Held ' + fmtTime(tx.held_at) : null,
+      tx.completed_at ? 'Completed ' + fmtTime(tx.completed_at) : null,
+    ].filter(Boolean);
+    sub.textContent = subParts.join(' · ');
+    body.appendChild(sub);
+
+    if (tx.hold_reason) {
+      const note = document.createElement('div');
+      note.className = 'tx-hold-note';
+      note.textContent = (tx.status === 'held' ? 'Hold reason: ' : 'Note: ') + tx.hold_reason;
+      body.appendChild(note);
+    }
+
+    const actions = document.createElement('div');
+    actions.className = 'tx-actions';
+    if (tx.status === 'pending') {
+      actions.appendChild(buildTxButton('Approve', 'tx-btn-approve', 'approve', tx));
+      actions.appendChild(buildTxButton('Hold', 'tx-btn-hold', 'hold', tx));
+      actions.appendChild(buildTxButton('Cancel', 'tx-btn-cancel', 'cancel', tx));
+    } else if (tx.status === 'paid') {
+      actions.appendChild(buildTxButton('Play', 'tx-btn-play', 'play', tx));
+      actions.appendChild(buildTxButton('Hold', 'tx-btn-hold', 'hold', tx));
+      actions.appendChild(buildTxButton('Refund', 'tx-btn-cancel', 'refund', tx));
+    } else if (tx.status === 'held') {
+      actions.appendChild(buildTxButton('Release', 'tx-btn-release', 'release', tx));
+      if (!tx.paid_at) {
+        actions.appendChild(buildTxButton('Approve', 'tx-btn-approve', 'approve', tx));
+      }
+      actions.appendChild(
+        buildTxButton(tx.paid_at ? 'Refund' : 'Cancel', 'tx-btn-cancel', tx.paid_at ? 'refund' : 'cancel', tx),
+      );
+    } else if (tx.status === 'completed') {
+      actions.appendChild(buildTxButton('Refund', 'tx-btn-cancel', 'refund', tx));
+    }
+
+    if (actions.childElementCount > 0) {
+      body.appendChild(actions);
+    }
+
+    li.appendChild(body);
+    transactionsList.appendChild(li);
+  });
+}
+
+async function handleTransactionAction(tx, action, btn) {
+  let url = '/api/transactions/' + encodeURIComponent(tx.id);
+  let payload = undefined;
+
+  if (action === 'hold') {
+    const reason = window.prompt('Reason for holding this transaction (optional):', '');
+    if (reason === null) return;
+    url += '/hold';
+    payload = { reason };
+  } else if (action === 'release') {
+    url += '/release';
+  } else if (action === 'approve') {
+    url += '/approve';
+  } else if (action === 'play') {
+    url += '/play';
+    const selectedDeviceId = playDeviceSelect?.value || '';
+    const dev = knownDevices.find((d) => d.id === selectedDeviceId);
+    payload = {};
+    if (selectedDeviceId) payload.device_id = selectedDeviceId;
+    if (dev?.name) payload.device_name = dev.name;
+  } else if (action === 'cancel' || action === 'refund') {
+    const confirmed = window.confirm(
+      action === 'refund'
+        ? 'Mark this transaction as refunded?'
+        : 'Cancel this pending transaction?',
+    );
+    if (!confirmed) return;
+    url += '/cancel';
+    payload = { refund: action === 'refund' };
+  } else {
+    return;
+  }
+
+  const originalText = btn ? btn.textContent : '';
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = 'Working...';
+  }
+  setTransactionsStatus('Updating...', 'state-loading');
+
+  try {
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: payload ? { 'Content-Type': 'application/json' } : undefined,
+      body: payload ? JSON.stringify(payload) : undefined,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data.error || 'Action failed');
+    }
+
+    await loadTransactions();
+    if (action === 'play') {
+      setTransactionsStatus('Playing requested track', 'state-ok');
+      loadPlayback();
+      loadPlaybackState();
+    } else {
+      setTransactionsStatus('Updated: ' + (data.transaction?.status || 'done'), 'state-ok');
+    }
+  } catch (err) {
+    setTransactionsStatus('Error: ' + err.message, 'state-err');
+  } finally {
+    if (btn && btn.isConnected) {
+      btn.disabled = false;
+      btn.textContent = originalText;
+    }
+  }
+}
+
+async function loadTransactions() {
+  if (!transactionsList) return;
+  setTransactionsStatus('Loading...', 'state-loading');
+  try {
+    const params = new URLSearchParams();
+    if (currentTxFilter && currentTxFilter !== 'all') {
+      params.set('status', currentTxFilter);
+    }
+    const query = params.toString();
+    const res = await fetch('/api/transactions' + (query ? '?' + query : ''));
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.error || 'Failed to load transactions');
+    }
+    renderTransactionSummary(data.summary);
+    renderTransactions(data.transactions || []);
+    setTransactionsStatus('Status: Ready', 'state-ok');
+  } catch (err) {
+    setTransactionsStatus('Error: ' + err.message, 'state-err');
+    transactionsList.replaceChildren();
+    const li = document.createElement('li');
+    li.className = 'result-item';
+    li.textContent = 'Failed to load transactions: ' + err.message;
+    transactionsList.appendChild(li);
+  }
+}
+
+if (refreshTransactionsBtn) {
+  refreshTransactionsBtn.onclick = loadTransactions;
+}
+
+if (txFilterButtons.length) {
+  txFilterButtons.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      currentTxFilter = btn.dataset.status || 'all';
+      txFilterButtons.forEach((b) => b.classList.toggle('active', b === btn));
+      loadTransactions();
+    });
+  });
+}
+
+if (transactionsList) {
+  loadTransactions();
 }

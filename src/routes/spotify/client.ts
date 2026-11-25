@@ -197,7 +197,6 @@ export async function userSpotifyFetch(path: string, init: RequestInit = {}) {
 // objects/arrays; a non-object body is surfaced as an error envelope instead.
 export async function proxyJson(c: Context, res: Response) {
   const text = await res.text()
-  console.log('Spotify response:', res.status, text)
   if (!text) {
     return c.json({ error: 'Empty response from Spotify' }, res.status as ContentfulStatusCode)
   }
