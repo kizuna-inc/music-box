@@ -1,0 +1,34 @@
+services:
+  tailscale:
+    image: tailscale/tailscale:latest
+    hostname: music-box
+    environment:
+      - TS_AUTHKEY=${TS_AUTHKEY}
+      - TS_STATE_DIR=/var/lib/tailscale
+      - TS_USERSPACE=false
+    volumes:
+      - tailscale-state:/var/lib/tailscale
+      - /dev/net/tun:/dev/net/tun
+    cap_add:
+      - NET_ADMIN
+      - SYS_MODULE
+    ports:
+      - "3000:3000"
+    restart: unless-stopped
+
+  music-box:
+    build: .
+    network_mode: service:tailscale
+    depends_on:
+      - tailscale
+    env_file:
+      - .env
+    environment:
+      - MUSIC_BOX_DB=/data/music-box.sqlite
+    volumes:
+      - music-box-data:/data
+    restart: unless-stopped
+
+volumes:
+  tailscale-state:
+  music-box-data:
