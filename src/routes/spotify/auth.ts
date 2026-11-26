@@ -3,9 +3,18 @@ import { setPkceState, getPkceState, postToken, storeUserToken, clientBase64Url,
 
 const auth = new Hono()
 
+function requestUrl(c: Context, path: string): URL {
+  const url = new URL(path, c.req.url)
+  const proto = c.req.header('x-forwarded-proto')?.split(',')[0]?.trim()
+  if (proto) url.protocol = `${proto}:`
+  const host = c.req.header('x-forwarded-host')?.split(',')[0]?.trim()
+  if (host) url.host = host
+  return url
+}
+
 // Spotify forbids `localhost` redirect URIs for loopback; rewrite to 127.0.0.1.
-function callbackUri(reqUrl: string): string {
-  const url = new URL('/spotify/auth/callback', reqUrl)
+function callbackUri(c: Context): string {
+  const url = requestUrl(c, '/spotify/auth/callback')
   if (url.hostname === 'localhost') url.hostname = '127.0.0.1'
   return url.toString()
 }
@@ -24,7 +33,7 @@ auth.get('/url', async (c) => {
   const url = new URL('https://accounts.spotify.com/authorize')
   url.searchParams.set('client_id', clientId)
   url.searchParams.set('response_type', 'code')
-  url.searchParams.set('redirect_uri', callbackUri(c.req.url))
+  url.searchParams.set('redirect_uri', callbackUri(c))
   url.searchParams.set('code_challenge_method', 'S256')
   url.searchParams.set('code_challenge', await sha256Base64Url(pkceVerifier))
   url.searchParams.set('state', authState)
@@ -36,7 +45,7 @@ auth.get('/url', async (c) => {
 // 302 back to the dashboard, tagging it with the outcome. The success marker
 // is set as `connected=1` only on a clean token exchange.
 function redirectToDashboard(c: Context, outcome: 'ok' | string) {
-  const target = new URL('/dashboard', c.req.url)
+  const target = requestUrl(c, '/dashboard')
   if (outcome === 'ok') {
     target.searchParams.set('connected', '1')
   } else {
@@ -64,7 +73,7 @@ auth.get('/callback', async (c) => {
     const data = await postToken({
       grant_type: 'authorization_code',
       code,
-      redirect_uri: callbackUri(c.req.url),
+      redirect_uri: callbackUri(c),
       code_verifier: pkceVerifier,
     })
     storeUserToken(data)
